@@ -225,10 +225,10 @@ html.dark .fm-admin-button-primary { background: #27583d; border-color: #77a989;
   text-align: center;
 }
 .fm-admin-ring-center > strong { font-size: clamp(1.35rem, 3vw, 2.25rem); font-weight: 800; }
-.fm-admin-ring-center > span { color: var(--admin-muted); font-size: clamp(.62rem, 1.2vw, .9rem); }
+.fm-admin-ring-center > span { color: var(--admin-muted); font-size: clamp(.75rem, 1.2vw, .9rem); }
 .fm-admin-ring-large { margin: .65rem auto .9rem; padding: 1.1rem; width: min(100%, 12rem); }
 .fm-admin-ring-large strong { font-size: clamp(1.8rem, 3.2vw, 2.5rem); }
-.fm-admin-budget-link { font-size: .72rem; margin-top: .3rem; min-height: 1.9rem; padding: .3rem .45rem; }
+.fm-admin-budget-link { font-size: .8125rem; margin-top: .3rem; min-height: 1.9rem; padding: .3rem .45rem; }
 .fm-admin-budget-totals {
   border-top: 1px solid var(--admin-line);
   display: grid;

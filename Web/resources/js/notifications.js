@@ -389,6 +389,15 @@ export function initializeNotifications() {
 
     document.addEventListener('pointerdown', unlockSound, { passive: true });
     document.addEventListener('keydown', unlockSound);
+    document.addEventListener('click', event => {
+        if (!event.isTrusted || !event.detail || !navigator.vibrate) return;
+        const action = event.target instanceof Element
+            && event.target.closest('a[href], button, label, summary, select, [role="button"], input[type="checkbox"], input[type="radio"]');
+        if (!action || action.matches(':disabled, [aria-disabled="true"]')) return;
+        if (event.pointerType === 'touch' || (!event.pointerType && matchMedia('(pointer: coarse)').matches)) {
+            navigator.vibrate(18);
+        }
+    }, { passive: true });
     document.addEventListener('visibilitychange', activate);
     window.addEventListener('farmmantra-notification', () => void refreshNotifications());
     updateBrowserControls();

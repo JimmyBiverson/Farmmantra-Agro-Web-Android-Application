@@ -9,6 +9,7 @@ use App\Notifications\GeneralNotification;
 use App\Services\FcmService;
 use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -92,5 +93,50 @@ class NotificationCenterTest extends TestCase
         $this->assertDatabaseHas('web_push_tokens', ['user_id' => $owner->id, ...$token]);
         $this->actingAs($owner)->deleteJson('/notifications/push-token', $token)->assertOk();
         $this->assertDatabaseMissing('web_push_tokens', $token);
+    }
+
+    public function test_push_uses_string_data_and_lets_each_client_present_the_alert_once(): void
+    {
+        config(['fcm.project_id' => 'test-farmmantra', 'fcm.service_account_path' => __FILE__]);
+        Http::fake(['fcm.googleapis.com/*' => Http::response(['name' => 'message/test'])]);
+        $service = new class extends FcmService
+        {
+            protected function loadServiceAccount(): void {}
+
+            protected function accessToken(): string
+            {
+                return 'fixture-token';
+            }
+        };
+
+        $this->assertTrue($service->send('device', 'Order approved', 'See your order.', [
+            'unread_count' => 3, 'reference_id' => 7, 'route' => null,
+        ]));
+        Http::assertSent(function ($request) {
+            $message = $request->data()['message'];
+
+            return ! isset($message['notification'])
+                && $message['android']['priority'] === 'HIGH'
+                && $message['data']['unread_count'] === '3'
+                && $message['data']['reference_id'] === '7'
+                && ! array_key_exists('route', $message['data'])
+                && $message['data']['body'] === 'See your order.'
+                && $message['data']['message'] === $message['data']['body'];
+        });
+    }
+
+    public function test_android_device_registration_transfers_between_accounts(): void
+    {
+        $user = User::factory()->create(['is_active' => true, 'fcm_token' => 'device']);
+        $other = User::factory()->create(['is_active' => true]);
+        $token = ['fcm_token' => 'device'];
+
+        $this->actingAs($other, 'sanctum')->postJson('/api/v1/device-token', $token)->assertOk();
+        $this->assertNull($user->fresh()->fcm_token);
+        $this->assertSame('device', $other->fresh()->fcm_token);
+        $this->actingAs($user, 'sanctum')->deleteJson('/api/v1/device-token', $token)->assertOk();
+        $this->assertSame('device', $other->fresh()->fcm_token);
+        $this->actingAs($other, 'sanctum')->deleteJson('/api/v1/device-token', $token)->assertOk();
+        $this->assertNull($other->fresh()->fcm_token);
     }
 }

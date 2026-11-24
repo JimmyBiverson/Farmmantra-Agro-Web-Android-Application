@@ -53,6 +53,7 @@ class FcmService
 
         try {
             $this->loadServiceAccount();
+            $body = mb_substr($body, 0, 300);
 
             $message = [
                 'token' => $token,
@@ -61,7 +62,8 @@ class FcmService
                     array_filter([
                         ...$data,
                         'title' => mb_substr($title, 0, 100),
-                        'body' => mb_substr($body, 0, 300),
+                        'body' => $body,
+                        'message' => $body,
                     ], static fn ($value) => $value !== null),
                 ),
                 'android' => [
