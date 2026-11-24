@@ -1,16 +1,17 @@
-import '../../features/operations/presentation/operations_home.dart';
-import 'package:go_router/go_router.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../core/theme/app_colors.dart';
-import '../../core/enums/app_enums.dart';
+
 import '../../core/utils/formatters.dart';
+import '../../features/operations/data/operations_api.dart';
+import '../../features/operations/presentation/field_reports_screen.dart';
+import '../../features/operations/presentation/requests_screen.dart';
+import '../../features/operations/presentation/workspace_ui.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/payment_provider.dart';
-import '../../widgets/common/app_card.dart';
-import '../../widgets/common/section_header.dart';
-import '../../widgets/common/status_badge.dart';
-import '../../widgets/common/loading_view.dart';
+import '../../widgets/common/dashboard_donut.dart';
+import '../../widgets/common/dashboard_ui.dart';
 import 'finance_shell.dart';
 
 class FinanceDashboard extends StatefulWidget {
@@ -21,538 +22,341 @@ class FinanceDashboard extends StatefulWidget {
 }
 
 class _FinanceDashboardState extends State<FinanceDashboard> {
-  bool _isLoading = true;
+  late final OperationsApi _api;
+  Map<String, dynamic>? _summary;
+  String? _error;
+  Future<void>? _pending;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
-  }
-
-  Future<void> _loadData() async {
-    final pp = context.read<PaymentProvider>();
-    await Future.wait([
-      pp.loadFinanceDashboard(),
-      pp.loadPendingFinancePayments(),
-      pp.loadFinancePayments(),
-    ]);
-    if (mounted) setState(() => _isLoading = false);
+    _api = operationsApi(context);
+    unawaited(_refresh());
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(_refresh());
+      }
+    });
   }
 
   @override
-  Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: () async {
-        setState(() => _isLoading = true);
-        await _loadData();
-      },
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildWelcomeHeader(),
-            const SizedBox(height: 16),
-            const OperationsHome(compact: true),
-            const SizedBox(height: 20),
-            if (_isLoading)
-              const SizedBox(height: 200, child: Center(child: LoadingView()))
-            else ...[
-              _buildOperationsBanner(),
-              const SizedBox(height: 8),
-              _buildSummaryCards(),
-              const SizedBox(height: 8),
-              SectionHeader(
-                title: 'Pending Payments',
-                actionLabel: 'View All',
-                onAction: () {
-                  FinanceTabScope.of(context)?.onSwitchTab(1);
-                },
-              ),
-              _buildPendingPayments(),
-              const SizedBox(height: 24),
-              SectionHeader(
-                title: 'Recent Activity',
-                actionLabel: 'View All',
-                onAction: () {
-                  FinanceTabScope.of(context)?.onSwitchTab(2);
-                },
-              ),
-              _buildRecentPayments(),
-              const SizedBox(height: 24),
-            ],
-          ],
-        ),
-      ),
-    );
+  void dispose() {
+    _timer?.cancel();
+    _api.dispose();
+    super.dispose();
   }
 
-  Widget _buildWelcomeHeader() {
-    final user = context.watch<AuthProvider>().user;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Future<void> _refresh() => _pending ??= _fetch().whenComplete(() {
+    _pending = null;
+  });
+
+  Future<void> _fetch() async {
+    try {
+      final response = await _api.get('operations/dashboard');
+      final summary = Map<String, dynamic>.from(response['data'] as Map);
+      if (mounted) {
+        setState(() {
+          _summary = summary;
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = operationError(error));
+    }
+  }
+
+  Future<void> _reload() async {
+    final payments = context.read<PaymentProvider>();
+    await Future.wait<void>([_refresh(), payments.loadFinanceDashboard()]);
+  }
+
+  Future<void> _open(Widget screen) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => screen));
+    if (mounted) await _refresh();
+  }
+
+  String _money(String key) => Formatters.compactCurrency(_summary?[key]);
+  String _number(String key) => _summary?[key]?.toString() ?? '—';
+
+  @override
+  Widget build(BuildContext context) {
+    final name = context.watch<AuthProvider>().user?.name;
+    final paymentStats = context
+        .watch<PaymentProvider>()
+        .financeDashboard['summary'];
+    final pendingPayments = paymentStats is Map
+        ? paymentStats['pending_payments_count']
+        : null;
+    final invoices = (_summary?['pending_invoices'] as List?)
+        ?.whereType<Map>()
+        .toList();
+    final budget = _summary?['budget_used_percentage'];
+    final budgetUse = budget == null
+        ? null
+        : Formatters.toNum(budget).toDouble() / 100;
+    void history() => FinanceTabScope.of(context)?.onSwitchTab(2);
+    void checks() => FinanceTabScope.of(context)?.onSwitchTab(1);
+    void expenses() => _open(const RequestsScreen(initialType: 'expense'));
+    void budgetReport() => _open(const RequestsScreen(initialType: 'budget'));
+    void invoicesQueue() =>
+        _open(_InvoiceQueue(invoices: invoices ?? const [], api: _api));
+
+    return DashboardScaffold(
+      onRefresh: _reload,
       children: [
-        Text(
-          'Hello, ${user?.name ?? 'Finance'}',
-          style: const TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
+        DashboardGreeting(role: 'Finance', name: name),
+        if (_summary == null && _error == null)
+          const LinearProgressIndicator(semanticsLabel: 'Loading dashboard'),
+        if (_error != null)
+          DashboardLink(
+            icon: Icons.refresh,
+            title: 'Refresh dashboard',
+            subtitle: _error,
+            onTap: _reload,
+          ),
+        DashboardDonut(
+          title: 'Monthly budget used',
+          value: budgetUse == null ? '—' : '${(budgetUse * 100).round()}%',
+          actionLabel: 'View expenses',
+          onTap: expenses,
+          showLegend: false,
+          segments: dashboardRatioSlices(
+            budgetUse,
+            filled: 'Expenses',
+            remaining: 'Budget remaining',
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          Formatters.dateTime(DateTime.now()),
-          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+        Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DashboardPanel(
+                color: dashboardLime,
+                onTap: expenses,
+                child: DashboardMetric(
+                  'Monthly expenses',
+                  _money('monthly_expenses'),
+                ),
+              ),
+            ),
+            Expanded(
+              child: DashboardPanel(
+                onTap: budgetReport,
+                child: DashboardMetric(
+                  'Monthly budget',
+                  _money('monthly_budget'),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DashboardPanel(
+                color: const Color(0xffe6f2f8),
+                onTap: history,
+                child: DashboardMetric(
+                  'Payments today',
+                  _money('payments_today'),
+                ),
+              ),
+            ),
+            Expanded(
+              child: DashboardPanel(
+                color: const Color(0xffefeafa),
+                onTap: history,
+                child: DashboardMetric(
+                  'Payments this month',
+                  _money('payments_month'),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: DashboardPanel(
+                color: const Color(0xffefeafa),
+                onTap: expenses,
+                child: DashboardMetric(
+                  'Pending approvals',
+                  _number('pending_expenses'),
+                ),
+              ),
+            ),
+            Expanded(
+              child: DashboardPanel(
+                color: dashboardAmber,
+                onTap: invoicesQueue,
+                child: DashboardMetric(
+                  'Pending EFRIS invoices',
+                  invoices?.length.toString() ?? '—',
+                ),
+              ),
+            ),
+          ],
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: DashboardPanel(
+                color: dashboardLime,
+                onTap: () => _open(const RequestsScreen(initialType: 'funds')),
+                child: DashboardMetric(
+                  'Approved funding',
+                  _number('approved_funds'),
+                ),
+              ),
+            ),
+            Expanded(
+              child: DashboardPanel(
+                color: Formatters.toNum(_summary?['overdue_amount']) > 0
+                    ? const Color(0xfffde5e4)
+                    : null,
+                onTap: () =>
+                    _open(const ExportReportsScreen(report: 'outstanding')),
+                child: DashboardMetric(
+                  'Overdue > 15 days',
+                  _money('overdue_amount'),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const DashboardHeading('Shortcuts'),
+        DashboardActions(
+          actions: [
+            DashboardAction(
+              Icons.account_balance_outlined,
+              'Approve payment',
+              checks,
+            ),
+            DashboardAction(
+              Icons.receipt_long_outlined,
+              'Record expense',
+              () => _open(const RequestFormScreen(initialType: 'expense')),
+            ),
+            DashboardAction(
+              Icons.bar_chart_outlined,
+              'Budget report',
+              budgetReport,
+            ),
+          ],
+        ),
+        DashboardLink(
+          icon: Icons.account_balance_outlined,
+          title: 'Bank payment checks',
+          value: pendingPayments?.toString() ?? '—',
+          onTap: checks,
         ),
       ],
     );
   }
+}
 
-  Widget _buildOperationsBanner() {
-    final dashboard = context.read<PaymentProvider>().financeDashboard;
-    final summary = dashboard['summary'] ?? {};
-    final payments = context.read<PaymentProvider>().payments;
-    final infoRequests = payments
-        .where((p) => p.statusEnum == PaymentStatus.infoRequested)
-        .length;
-    final pendingTotal = Formatters.currency(
-      double.tryParse(summary['pending_payments_total']?.toString() ?? '0') ??
-          0,
-    );
+class _InvoiceQueue extends StatefulWidget {
+  const _InvoiceQueue({required this.invoices, required this.api});
 
-    if (infoRequests == 0 && pendingTotal == 'UGX 0') {
-      return const SizedBox.shrink();
-    }
+  final List<Map> invoices;
+  final OperationsApi api;
 
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.primaryGreenDark, AppColors.primaryGreen],
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.insights, color: Colors.white, size: 20),
-              SizedBox(width: 8),
-              Text(
-                'Approval Queue',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
-                ),
-              ),
-            ],
+  @override
+  State<_InvoiceQueue> createState() => _InvoiceQueueState();
+}
+
+class _InvoiceQueueState extends State<_InvoiceQueue> {
+  final _saved = <Object?>{};
+  bool _saving = false;
+
+  Future<void> _record(Object? id) async {
+    if (id == null || _saving) return;
+    final form = GlobalKey<FormState>();
+    String reference = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Record issued EFRIS invoice'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            autofocus: true,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: 'Invoice reference'),
+            onChanged: (value) => reference = value.trim(),
+            validator: (_) =>
+                reference.isEmpty ? 'Enter the invoice reference' : null,
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _buildBannerItem(
-                  Icons.account_balance_wallet_outlined,
-                  pendingTotal,
-                  'Pending payments\nvalue',
-                ),
-              ),
-              _buildBannerDivider(),
-              Expanded(
-                child: _buildBannerItem(
-                  Icons.help_outline,
-                  '$infoRequests',
-                  'Awaiting info\nrequests',
-                ),
-              ),
-            ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(dialog, reference);
+              }
+            },
+            child: const Text('Save'),
           ),
         ],
       ),
     );
+    if (result == null || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await widget.api.post('operations/invoices/$id', {'reference': result});
+      if (mounted) {
+        setState(() => _saved.add(id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invoice reference saved.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) showOperationError(context, error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
-  Widget _buildBannerItem(IconData icon, String count, String label) {
-    return Column(
-      children: [
-        Icon(icon, color: Colors.white, size: 22),
-        const SizedBox(height: 6),
-        Text(
-          count,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 11,
-            height: 1.2,
-          ),
-        ),
-      ],
+  @override
+  Widget build(BuildContext context) {
+    final remaining = widget.invoices.where(
+      (invoice) => !_saved.contains(invoice['id']),
     );
-  }
-
-  Widget _buildBannerDivider() {
-    return Container(width: 1, height: 48, color: Colors.white24);
-  }
-
-  Widget _buildSummaryCards() {
-    final dashboard = context.read<PaymentProvider>().financeDashboard;
-    final summary = dashboard['summary'] ?? {};
-
-    final pendingCount = (summary['pending_payments_count'] ?? 0).toString();
-    final pendingTotal = Formatters.currency(
-      double.tryParse(summary['pending_payments_total']?.toString() ?? '0') ??
-          0,
-    );
-    final acceptedThisMonth = (summary['accepted_this_month'] ?? 0).toString();
-    final totalOutstanding = Formatters.currency(
-      double.tryParse(summary['total_outstanding']?.toString() ?? '0') ?? 0,
-    );
-    final totalCollected = Formatters.currency(
-      double.tryParse(summary['total_collected_ytd']?.toString() ?? '0') ?? 0,
-    );
-
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _buildStatCard(
-                'Pending\nPayments',
-                pendingCount,
-                Icons.pending_actions,
-                AppColors.warning,
-                subtitle: pendingTotal,
-                onTap: () => FinanceTabScope.of(context)?.onSwitchTab(1),
-              ),
+    return WorkspacePage(
+      title: 'EFRIS invoice queue',
+      child: DashboardScaffold(
+        children: [
+          if (_saving) const LinearProgressIndicator(),
+          if (remaining.isEmpty)
+            const WorkspaceEmpty(
+              title: 'No invoices awaiting a reference',
+              message:
+                  'Settled orders will appear here when an EFRIS reference is due.',
+              icon: Icons.receipt_long_outlined,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildStatCard(
-                'Accepted\nThis Month',
-                acceptedThisMonth,
-                Icons.check_circle_outline,
-                AppColors.success,
-                onTap: () => FinanceTabScope.of(context)?.onSwitchTab(2),
-              ),
+          for (final invoice in remaining)
+            DashboardLink(
+              icon: Icons.receipt_long_outlined,
+              title: invoice['order_number']?.toString() ?? 'Settled order',
+              subtitle: 'Record issued invoice reference',
+              onTap: () => _record(invoice['id']),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _buildStatCard(
-                'Outstanding\nReceivables',
-                '',
-                Icons.account_balance_wallet_outlined,
-                AppColors.error,
-                subtitle: totalOutstanding,
-                onTap: () => FinanceTabScope.of(context)?.onSwitchTab(2),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildStatCard(
-                'Collected\nYTD',
-                '',
-                Icons.savings_outlined,
-                AppColors.primaryGreen,
-                subtitle: totalCollected,
-                onTap: () => FinanceTabScope.of(context)?.onSwitchTab(2),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStatCard(
-    String label,
-    String count,
-    IconData icon,
-    Color color, {
-    String? subtitle,
-    VoidCallback? onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceWhite,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.divider),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 8),
-            if (count.isNotEmpty)
-              Text(
-                count,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: color,
-                ),
-              ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppColors.textSecondary,
-                height: 1.2,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            if (subtitle != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ],
-        ),
+        ],
       ),
     );
-  }
-
-  Widget _buildPendingPayments() {
-    final pending = context.read<PaymentProvider>().pendingFinancePayments;
-
-    if (pending.isEmpty) {
-      return const AppCard(
-        child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'No pending payments',
-              style: TextStyle(color: AppColors.success),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: pending.take(5).map((payment) {
-        return AppCard(
-          onTap: () {
-            GoRouter.of(
-              context,
-            ).push('/finance/payment-detail', extra: payment.id);
-          },
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.warning.withAlpha(26),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.pending_actions,
-                  color: AppColors.warning,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      payment.paymentNumber ?? payment.id,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      payment.franchiseName.isNotEmpty
-                          ? payment.franchiseName
-                          : 'Franchise #${payment.franchiseId}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                    if (payment.transactionReference.isNotEmpty)
-                      Text(
-                        'Ref: ${payment.transactionReference}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textLight,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    Formatters.currency(payment.amount),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  StatusBadge.fromPaymentStatus(payment.status),
-                ],
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _buildRecentPayments() {
-    final payments = context.read<PaymentProvider>().payments;
-    final recent = payments
-        .where((p) => p.statusEnum != PaymentStatus.pending)
-        .take(5)
-        .toList();
-
-    if (recent.isEmpty) {
-      return const AppCard(
-        child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'No recent activity',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: recent.map((payment) {
-        return AppCard(
-          onTap: () {
-            GoRouter.of(
-              context,
-            ).push('/finance/payment-detail', extra: payment.id);
-          },
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: _paymentStatusColor(payment.status).withAlpha(26),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  _paymentStatusIcon(payment.status),
-                  color: _paymentStatusColor(payment.status),
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      payment.paymentNumber ?? payment.id,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      payment.franchiseName.isNotEmpty
-                          ? payment.franchiseName
-                          : 'Franchise #${payment.franchiseId}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    Formatters.currency(payment.amount),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  StatusBadge.fromPaymentStatus(payment.status),
-                ],
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Color _paymentStatusColor(String status) {
-    switch (status) {
-      case 'pending':
-        return AppColors.warning;
-      case 'verified':
-        return AppColors.info;
-      case 'accepted':
-        return AppColors.success;
-      case 'rejected':
-        return AppColors.error;
-      default:
-        return AppColors.textLight;
-    }
-  }
-
-  IconData _paymentStatusIcon(String status) {
-    switch (status) {
-      case 'pending':
-        return Icons.pending_actions;
-      case 'verified':
-        return Icons.verified_outlined;
-      case 'accepted':
-        return Icons.check_circle_outline;
-      case 'rejected':
-        return Icons.cancel_outlined;
-      default:
-        return Icons.help_outline;
-    }
   }
 }

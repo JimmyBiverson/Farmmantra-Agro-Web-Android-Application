@@ -1,15 +1,17 @@
-import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../../core/theme/app_colors.dart';
+
 import '../../core/enums/app_enums.dart';
 import '../../core/utils/formatters.dart';
+import '../../features/operations/presentation/workspace_ui.dart';
+import '../../models/order.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
-import '../../widgets/common/app_card.dart';
-import '../../widgets/common/section_header.dart';
-import '../../widgets/common/status_badge.dart';
-import '../../widgets/common/loading_view.dart';
+import '../../widgets/common/dashboard_ui.dart';
+import '../../widgets/common/dashboard_donut.dart';
+import 'inventory/staff_inventory_screen.dart';
+import 'orders/staff_order_list_screen.dart';
 import 'staff_shell.dart';
 
 class StaffDashboard extends StatefulWidget {
@@ -20,398 +22,206 @@ class StaffDashboard extends StatefulWidget {
 }
 
 class _StaffDashboardState extends State<StaffDashboard> {
-  bool _isLoading = true;
+  bool _loading = true;
+  Future<void>? _pending;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refresh();
+    });
   }
 
-  Future<void> _loadData() async {
-    try {
-      await Future.wait([
-        context.read<OrderProvider>().loadOrders(),
-        context.read<OrderProvider>().loadStaffDashboard(),
-      ]);
-    } catch (_) {}
-    if (mounted) setState(() => _isLoading = false);
+  Future<void> _refresh() =>
+      _pending ??= _load().whenComplete(() => _pending = null);
+
+  Future<void> _load() async {
+    final provider = context.read<OrderProvider>();
+    await Future.wait([provider.loadOrders(), provider.loadStaffDashboard()]);
+    if (mounted) setState(() => _loading = false);
+  }
+
+  void _showOrders([OrderStatus? status]) {
+    final tabs = StaffTabScope.of(context);
+    if (tabs != null) {
+      tabs.onSwitchToOrders(status);
+    } else {
+      openWorkspace(context, StaffOrderListScreen(initialFilter: status));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildWelcomeHeader(),
-          const SizedBox(height: 20),
-          if (_isLoading)
-            const SizedBox(height: 200, child: Center(child: LoadingView()))
-          else ...[
-            _buildOperationsBanner(),
-            const SizedBox(height: 8),
-            _buildQuickActions(),
-            const SizedBox(height: 8),
-            _buildDeliverySummary(),
-            const SizedBox(height: 16),
-            SectionHeader(
-              title: 'Pending Orders',
-              actionLabel: 'View All',
-              onAction: () {
-                StaffTabScope.of(
-                  context,
-                )?.onSwitchToOrders(OrderStatus.pending);
-              },
-            ),
-            _buildPendingOrders(),
-            const SizedBox(height: 24),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOperationsBanner() {
-    final dashboard = context.watch<OrderProvider>().staffDashboard;
-    final summary = dashboard['summary'] ?? {};
-    final awaitingPayment = (summary['awaiting_payment_orders'] ?? 0) as num;
-    final deliveriesToday = (summary['deliveries_today'] ?? 0) as num;
-    final newMessages = (summary['new_support_messages'] ?? 0) as num;
-
-    if (awaitingPayment == 0 && deliveriesToday == 0 && newMessages == 0) {
-      return const SizedBox.shrink();
-    }
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.primaryGreenDark, AppColors.primaryGreen],
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.insights, color: Colors.white, size: 20),
-              SizedBox(width: 8),
-              Text(
-                'Today\'s Operations',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _buildBannerItem(
-                Icons.payments_outlined,
-                '${awaitingPayment.toInt()}',
-                'Awaiting\npayment',
-              ),
-              _buildBannerDivider(),
-              _buildBannerItem(
-                Icons.local_shipping_outlined,
-                '${deliveriesToday.toInt()}',
-                'Deliveries\ntoday',
-              ),
-              _buildBannerDivider(),
-              _buildBannerItem(
-                Icons.headset_mic_outlined,
-                '${newMessages.toInt()}',
-                'New support\nmessages',
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBannerItem(IconData icon, String count, String label) {
-    return Expanded(
-      child: Column(
-        children: [
-          Icon(icon, color: Colors.white, size: 22),
-          const SizedBox(height: 6),
-          Text(
-            count,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white70,
-              fontSize: 11,
-              height: 1.2,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBannerDivider() {
-    return Container(width: 1, height: 48, color: Colors.white24);
-  }
-
-  Widget _buildWelcomeHeader() {
     final user = context.watch<AuthProvider>().user;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final provider = context.watch<OrderProvider>();
+    final data = provider.staffDashboard;
+    final summary = data['summary'] is Map ? data['summary'] as Map : const {};
+    final counts = data['open_order_counts'] is Map
+        ? data['open_order_counts'] as Map
+        : const {};
+    final orders = provider.orders;
+    final pending = counts['awaiting_review'] ?? summary['pending_orders'];
+    final inProgress = counts['in_progress'];
+    final dispatched = counts['dispatched'];
+    final open = counts['total'];
+    final overdue = summary['overdue_dispatch_orders'];
+    final lowStock = summary['low_stock_products'];
+    final recent = orders.take(3).toList();
+    return DashboardScaffold(
+      onRefresh: _refresh,
       children: [
-        Text(
-          'Hello, ${user?.name ?? 'Staff'}',
-          style: const TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
+        DashboardGreeting(role: 'Farmmantra Staff', name: user?.name),
+        if (_loading && data.isEmpty) const LinearProgressIndicator(),
+        if (!_loading && provider.error != null)
+          DashboardLink(
+            icon: Icons.refresh,
+            title: 'Refresh dashboard',
+            subtitle: provider.error,
+            onTap: _refresh,
           ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          Formatters.dateTime(DateTime.now()),
-          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickActions() {
-    final allOrders = context.read<OrderProvider>().orders;
-    final pendingCount = allOrders
-        .where((o) => o.statusEnum == OrderStatus.pending)
-        .length;
-    final approvedToday = allOrders
-        .where((o) => o.statusEnum == OrderStatus.approved)
-        .length;
-
-    return Row(
-      children: [
-        Expanded(
-          child: _buildQuickActionCard(
-            'Pending\nOrders',
-            '$pendingCount',
-            Icons.pending_actions,
-            AppColors.warning,
-            onTap: () => StaffTabScope.of(
-              context,
-            )?.onSwitchToOrders(OrderStatus.pending),
+        DashboardDonut(
+          title: 'Open orders',
+          value: _display(open),
+          actionLabel: 'View orders',
+          legendBeside: true,
+          onTap: () => _showFollowUps(
+            title: 'Open orders',
+            emptyMessage: 'No orders are currently open.',
+            path: 'staff/orders?open=1',
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildQuickActionCard(
-            'Total\nOrders',
-            '${allOrders.length}',
-            Icons.receipt_long,
-            AppColors.info,
-            onTap: () => StaffTabScope.of(
-              context,
-            )?.onSwitchToOrders(OrderStatus.approved),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildQuickActionCard(
-            'Approved',
-            '$approvedToday',
-            Icons.check_circle_outline,
-            AppColors.primaryGreen,
-            onTap: () => StaffTabScope.of(context)?.onSwitchToOrders(null),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickActionCard(
-    String label,
-    String count,
-    IconData icon,
-    Color color, {
-    VoidCallback? onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceWhite,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.divider),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 8),
-            Text(
-              count,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: color,
+          segments: [
+            DashboardSlice(
+              label: 'Awaiting review',
+              amount: Formatters.toDouble(pending),
+              displayValue: _display(pending),
+              color: dashboardChartGold,
+              onTap: () => _showFollowUps(
+                title: 'Orders awaiting review',
+                emptyMessage: 'No orders are awaiting review.',
+                path: 'staff/orders?open=1&status=pending',
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppColors.textSecondary,
-                height: 1.2,
+            DashboardSlice(
+              label: 'In progress',
+              amount: Formatters.toDouble(inProgress),
+              displayValue: _display(inProgress),
+              color: dashboardChartBlue,
+              onTap: () => _showFollowUps(
+                title: 'Orders in progress',
+                emptyMessage: 'No orders are in progress.',
+                path: 'staff/orders?in_progress=1',
               ),
-              textAlign: TextAlign.center,
+            ),
+            DashboardSlice(
+              label: 'Dispatched',
+              amount: Formatters.toDouble(dispatched),
+              displayValue: _display(dispatched),
+              color: dashboardChartGreen,
+              onTap: () => _showFollowUps(
+                title: 'Dispatched orders',
+                emptyMessage: 'No orders are out for delivery.',
+                path: 'staff/orders?open=1&delivery_status=out_for_delivery',
+              ),
             ),
           ],
+        ),
+        const DashboardHeading('Priority follow-ups'),
+        DashboardLink(
+          icon: Icons.schedule_outlined,
+          title: 'Overdue orders',
+          value: _display(overdue),
+          urgent: Formatters.toInt(overdue) > 0,
+          onTap: () => _showFollowUps(
+            title: 'Overdue orders',
+            emptyMessage: 'No orders are past the dispatch target.',
+            path: 'staff/orders?overdue=1',
+          ),
+        ),
+        DashboardLink(
+          icon: Icons.warning_amber_outlined,
+          title: 'Low-stock alerts',
+          value: _display(lowStock),
+          urgent: Formatters.toInt(lowStock) > 0,
+          onTap: () => openWorkspace(
+            context,
+            const StaffInventoryScreen(lowStockOnly: true),
+          ),
+        ),
+        DashboardLink(
+          icon: Icons.inventory_2_outlined,
+          title: 'Franchise stock',
+          subtitle: 'Weekly report',
+          onTap: () =>
+              openWorkspace(context, const StaffInventoryScreen(initialTab: 1)),
+        ),
+        Row(
+          children: [
+            const Expanded(child: DashboardHeading('Recent activity')),
+            TextButton(onPressed: _showOrders, child: const Text('View all')),
+          ],
+        ),
+        if (recent.isEmpty && !_loading)
+          const DashboardPanel(child: Text('Recent orders will appear here.')),
+        for (final order in recent)
+          DashboardLink(
+            icon: Icons.receipt_long_outlined,
+            title: order.displayOrderNumber,
+            subtitle: [
+              if (order.franchiseName.isNotEmpty) order.franchiseName,
+              if (order.items.isNotEmpty &&
+                  order.items.first.productName.isNotEmpty)
+                order.items.first.productName,
+              _status(order),
+            ].join(' · '),
+            value: Formatters.currency(order.totalAmount),
+            onTap: () => context.push('/staff/order-detail', extra: order.id),
+          ),
+      ],
+    );
+  }
+
+  String _status(Order order) => order.isOutForDelivery
+      ? 'Dispatched'
+      : order.statusEnum == OrderStatus.pending
+      ? 'Awaiting review'
+      : order.statusEnum == OrderStatus.approved
+      ? 'In progress'
+      : order.statusEnum.displayName;
+
+  String _display(Object? value) =>
+      value == null ? '—' : Formatters.quantity(value);
+
+  void _showFollowUps({
+    required String title,
+    required String emptyMessage,
+    required String path,
+  }) {
+    openWorkspace(
+      context,
+      WorkspacePage(
+        title: title,
+        child: RemoteRecords(
+          path: path,
+          emptyMessage: emptyMessage,
+          builder: (context, order, _) => _orderRecord(context, order),
         ),
       ),
     );
   }
 
-  Widget _buildDeliverySummary() {
-    final orders = context.watch<OrderProvider>().orders;
-    final pending = orders
-        .where(
-          (o) =>
-              o.statusEnum == OrderStatus.approved &&
-              !o.isFullyCompleted &&
-              !o.isOutForDelivery,
-        )
-        .length;
-    final successful = orders.where((o) => o.isFullyCompleted).length;
-
-    return Row(
-      children: [
-        Expanded(
-          child: _buildQuickActionCard(
-            'Pending\nDeliveries',
-            '$pending',
-            Icons.local_shipping_outlined,
-            AppColors.info,
-            onTap: () => StaffTabScope.of(
-              context,
-            )?.onSwitchToOrders(OrderStatus.approved),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildQuickActionCard(
-            'Successful\nDeliveries',
-            '$successful',
-            Icons.task_alt,
-            AppColors.success,
-            onTap: () => StaffTabScope.of(
-              context,
-            )?.onSwitchToOrders(OrderStatus.delivered),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPendingOrders() {
-    final pendingOrders = context
-        .read<OrderProvider>()
-        .orders
-        .where((o) => o.statusEnum == OrderStatus.pending)
-        .take(5)
-        .toList();
-
-    if (pendingOrders.isEmpty) {
-      return const AppCard(
-        child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'No pending orders',
-              style: TextStyle(color: AppColors.success),
-            ),
+  Widget _orderRecord(BuildContext context, Map<String, dynamic> order) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: DashboardLink(
+          icon: Icons.receipt_long_outlined,
+          title: order['order_number']?.toString() ?? order['id'].toString(),
+          subtitle: order['franchise']?['name']?.toString(),
+          value: Formatters.currency(order['total_amount']),
+          onTap: () => context.push(
+            '/staff/order-detail',
+            extra: order['id'].toString(),
           ),
         ),
       );
-    }
-
-    return Column(
-      children: pendingOrders.map((order) {
-        return AppCard(
-          onTap: () {
-            GoRouter.of(context).push('/staff/order-detail', extra: order.id);
-          },
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.warning.withAlpha(26),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.pending_actions,
-                  color: AppColors.warning,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      order.orderNumber ?? order.id,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${order.franchiseName} \u2022 ${order.items.length} items',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    Formatters.currency(order.totalAmount),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  StatusBadge.fromOrderStatus(order.status),
-                ],
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
 }

@@ -278,21 +278,6 @@ class _FranchiseShellState extends State<FranchiseShell>
             ],
           ),
           body: _buildBody(),
-          floatingActionButton: _currentTab == 0
-              ? FloatingActionButton.extended(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const CreateOrderScreen(),
-                      ),
-                    );
-                  },
-                  backgroundColor: AppColors.primaryGreen,
-                  foregroundColor: Colors.white,
-                  icon: const Icon(Icons.add_shopping_cart),
-                  label: const Text('New Order'),
-                )
-              : null,
           bottomNavigationBar: WorkspaceBottomBar(
             currentIndex: _currentTab,
             onTap: _switchTab,
@@ -339,7 +324,6 @@ class _FranchiseShellState extends State<FranchiseShell>
     final shouldExit = await confirmExit(context);
     if (!mounted) return;
     if (shouldExit) {
-      await context.read<AuthProvider>().logout();
       await SystemNavigator.pop();
     }
     _isExiting = false;

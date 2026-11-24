@@ -46,6 +46,11 @@ class Product {
   final String categoryName;
   final String unitOfMeasure;
   final String? packagingDetails;
+  final String? sku;
+  final String? activeIngredient;
+  final String? batchNumber;
+  final String? manufacturedAt;
+  final String? expiresAt;
   final String? priceChangedAt;
   final double standardPrice;
   final bool taxEnabled;
@@ -72,6 +77,11 @@ class Product {
     required this.categoryName,
     required this.unitOfMeasure,
     this.packagingDetails,
+    this.sku,
+    this.activeIngredient,
+    this.batchNumber,
+    this.manufacturedAt,
+    this.expiresAt,
     this.priceChangedAt,
     required this.standardPrice,
     this.taxEnabled = false,
@@ -147,6 +157,11 @@ class Product {
           : (json['category_name'] ?? ''),
       unitOfMeasure: json['unit_of_measure'] ?? '',
       packagingDetails: json['packaging_details'],
+      sku: json['sku']?.toString(),
+      activeIngredient: json['active_ingredient']?.toString(),
+      batchNumber: json['batch_number']?.toString(),
+      manufacturedAt: json['manufactured_at']?.toString(),
+      expiresAt: json['expires_at']?.toString(),
       priceChangedAt: json['price_changed_at']?.toString(),
       standardPrice: _toDouble(json['standard_price'] ?? json['selling_price']),
       taxEnabled: json['tax_enabled'] ?? false,

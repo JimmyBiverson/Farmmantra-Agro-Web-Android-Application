@@ -13,7 +13,9 @@ import '../../../widgets/common/status_badge.dart';
 import 'order_detail_screen.dart';
 
 class OrderListScreen extends StatefulWidget {
-  const OrderListScreen({super.key});
+  const OrderListScreen({super.key, this.awaitingReceiptOnly = false});
+
+  final bool awaitingReceiptOnly;
 
   @override
   State<OrderListScreen> createState() => _OrderListScreenState();
@@ -35,8 +37,10 @@ class _OrderListScreenState extends State<OrderListScreen> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        _buildFilterChips(),
-        const SizedBox(height: AppConstants.smallPadding),
+        if (!widget.awaitingReceiptOnly) ...[
+          _buildFilterChips(),
+          const SizedBox(height: AppConstants.smallPadding),
+        ],
         Expanded(child: _buildOrderList()),
       ],
     );
@@ -97,11 +101,19 @@ class _OrderListScreenState extends State<OrderListScreen> {
           );
         }
 
-        final allOrders = provider.orders;
+        final allOrders = widget.awaitingReceiptOnly
+            ? provider.orders
+                  .where((order) => order.awaitingFranchiseAcceptance)
+                  .toList()
+            : provider.orders;
         if (allOrders.isEmpty) {
-          return const EmptyView(
-            message: 'No orders found',
-            title: 'No Orders',
+          return EmptyView(
+            message: widget.awaitingReceiptOnly
+                ? 'Orders ready for stock confirmation will appear here.'
+                : 'No orders found',
+            title: widget.awaitingReceiptOnly
+                ? 'No stock to receive'
+                : 'No Orders',
             icon: Icons.shopping_bag_outlined,
           );
         }

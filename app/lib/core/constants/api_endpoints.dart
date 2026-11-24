@@ -11,7 +11,7 @@ class ApiEndpoints {
   // from the command line when building.
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://farmmantra.duckdns.org/api/v1',
+    defaultValue: 'https://app.farmmantra.ug/api/v1',
   );
 
   // Auth

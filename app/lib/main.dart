@@ -16,12 +16,6 @@ import 'services/notification_service.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
-@pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  await Firebase.initializeApp();
-  await firebaseMessagingBackgroundHandler(message);
-}
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -35,6 +29,18 @@ void main() async {
   final savedToken = localStorage.getToken();
   if (savedToken != null) {
     apiService.setToken(savedToken);
+  }
+
+  try {
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  } catch (_) {
+    debugPrint('Firebase push is unavailable in this build.');
+  }
+  try {
+    await NotificationService().init(apiService: apiService);
+  } catch (error) {
+    debugPrint('Notifications unavailable: $error');
   }
 
   runApp(
@@ -71,25 +77,4 @@ void main() async {
       child: const FarmmantraApp(),
     ),
   );
-  WidgetsBinding.instance.addPostFrameCallback((_) async {
-    try {
-      await Firebase.initializeApp();
-      FirebaseMessaging.onBackgroundMessage(
-        _firebaseMessagingBackgroundHandler,
-      );
-    } catch (error) {
-      debugPrint('Firebase is not configured: $error');
-    }
-    try {
-      await NotificationService().init(apiService: apiService);
-      final context = NotificationService.navigatorKey.currentContext;
-      if (context != null &&
-          context.mounted &&
-          context.read<AuthProvider>().isAuthenticated) {
-        await NotificationService().registerAuthenticatedDevice();
-      }
-    } catch (error) {
-      debugPrint('Notifications unavailable: $error');
-    }
-  });
 }

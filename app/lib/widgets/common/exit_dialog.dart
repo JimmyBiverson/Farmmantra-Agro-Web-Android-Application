@@ -8,7 +8,7 @@ Future<bool> confirmExit(BuildContext context) async {
     builder: (dialogContext) => AlertDialog(
       title: const Text('Leave app?'),
       content: const Text(
-        'Are you sure you want to close the app? You will need to log in again when you open it.',
+        'You’ll stay signed in and can receive notifications while the app is closed.',
       ),
       actions: [
         TextButton(

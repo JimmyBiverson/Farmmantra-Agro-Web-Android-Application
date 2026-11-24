@@ -1,5 +1,6 @@
-import '../../../core/utils/formatters.dart';
 import 'package:flutter/material.dart';
+import '../../../models/product.dart';
+import '../../../widgets/common/product_catalog_views.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../providers/auth_provider.dart';
@@ -753,77 +754,20 @@ class _ProductReferenceScreenState extends State<ProductReferenceScreen> {
                 'products?search=${Uri.encodeQueryComponent(search)}${category.isEmpty ? '' : '&category_id=$category'}',
             emptyTitle: 'No matching products',
             emptyMessage: 'Try a different product name or code.',
-            builder: (context, r, reload) => Card(
-              elevation: 0,
-              margin: const EdgeInsets.only(bottom: 16),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (r['image_url'] != null)
-                      Image.network(
-                        resolveImageUrl(r['image_url']),
-                        height: 170,
-                        width: double.infinity,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, error, stack) => const SizedBox(
-                          height: 100,
-                          child: Center(
-                            child: Icon(Icons.inventory_2_outlined, size: 40),
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                    Text(
-                      r['category']?['name'] ?? 'Product',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        letterSpacing: 1,
-                        fontWeight: FontWeight.w800,
-                        color: workspaceGreen,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      r['name'],
-                      style: const TextStyle(
-                        fontSize: 23,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text('Code: ${r['sku']} · ${r['unit_of_measure'] ?? ''}'),
-                    const Divider(height: 26),
-                    Text(
-                      'Farmer: ${Formatters.currency(r['farmer_price'] ?? r['farmer_unit_price'])}',
-                    ),
-                    Text(
-                      'Retailer: ${Formatters.currency(r['selling_price'])}',
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Batch: ${r['batch_number'] ?? 'Not supplied'}\nManufactured: ${r['manufactured_at'] ?? 'Not supplied'}\nExpiry: ${r['expires_at'] ?? 'Not supplied'}',
-                    ),
-                    if (r['active_ingredient'] != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(
-                          'Active ingredient: ${r['active_ingredient']}',
-                        ),
-                      ),
-                    if (r['description'] != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(
-                          r['description'],
-                          style: const TextStyle(height: 1.5),
-                        ),
-                      ),
-                  ],
+            builder: (context, record, _) {
+              final product = Product.fromJson(record);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: ProductCatalogueCard(
+                  product: product,
+                  horizontal: true,
+                  onOpen: () => openWorkspace(
+                    context,
+                    ProductDetailsScreen(product: product),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ],

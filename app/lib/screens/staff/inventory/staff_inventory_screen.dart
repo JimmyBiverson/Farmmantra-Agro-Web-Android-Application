@@ -6,12 +6,21 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../models/inventory.dart';
 import '../../../providers/inventory_provider.dart';
+import '../../../services/api/api_service.dart';
+import '../../../services/print_service.dart';
 import '../../../widgets/common/app_card.dart';
 import '../../../widgets/common/error_view.dart';
 import '../../../widgets/common/loading_view.dart';
 
 class StaffInventoryScreen extends StatefulWidget {
-  const StaffInventoryScreen({super.key});
+  const StaffInventoryScreen({
+    super.key,
+    this.initialTab = 0,
+    this.lowStockOnly = false,
+  });
+
+  final int initialTab;
+  final bool lowStockOnly;
 
   @override
   State<StaffInventoryScreen> createState() => _StaffInventoryScreenState();
@@ -25,7 +34,11 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(
+      length: 2,
+      initialIndex: widget.initialTab,
+      vsync: this,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<InventoryProvider>();
       provider.loadInventory(silent: provider.items.isNotEmpty);
@@ -42,18 +55,40 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Inventory'),
-        bottom: TabBar(
-          controller: _tabController,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white70,
-          indicatorColor: Colors.white,
-          indicatorWeight: 3,
-          tabs: const [
-            Tab(text: 'Warehouse'),
-            Tab(text: 'Franchise Stock'),
-          ],
+        title: Text(
+          widget.lowStockOnly
+              ? 'Low-stock alerts'
+              : widget.initialTab == 1
+              ? 'Weekly stock report'
+              : 'Inventory',
         ),
+        actions: [
+          if (widget.initialTab == 1)
+            IconButton(
+              tooltip: 'Print franchise stock report',
+              icon: const Icon(Icons.print_outlined),
+              onPressed: () => PrintService.open(
+                context,
+                context.read<ApiService>(),
+                'stock-report',
+                '0',
+                query: const {'scope': 'franchise'},
+              ),
+            ),
+        ],
+        bottom: widget.lowStockOnly
+            ? null
+            : TabBar(
+                controller: _tabController,
+                labelColor: Colors.white,
+                unselectedLabelColor: Colors.white70,
+                indicatorColor: Colors.white,
+                indicatorWeight: 3,
+                tabs: const [
+                  Tab(text: 'Warehouse'),
+                  Tab(text: 'Franchise Stock'),
+                ],
+              ),
       ),
       body: Consumer<InventoryProvider>(
         builder: (context, provider, _) {
@@ -68,13 +103,15 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
             );
           }
 
-          return TabBarView(
-            controller: _tabController,
-            children: [
-              _buildWarehouseTab(provider),
-              _buildFranchiseTab(provider),
-            ],
-          );
+          return widget.lowStockOnly
+              ? _buildWarehouseTab(provider)
+              : TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildWarehouseTab(provider),
+                    _buildFranchiseTab(provider),
+                  ],
+                );
         },
       ),
     );
@@ -108,7 +145,11 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
   }
 
   Widget _buildWarehouseTab(InventoryProvider provider) {
-    final warehouseItems = _getWarehouseItems(provider);
+    final warehouseItems = _getWarehouseItems(provider)
+        .where(
+          (item) => !widget.lowStockOnly || item.quantity <= item.reorderLevel,
+        )
+        .toList();
     final lowStockCount = warehouseItems
         .where((item) => item.alertLevel == InventoryAlertLevel.low)
         .length;
@@ -131,8 +172,10 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
           ),
           Expanded(
             child: warehouseItems.isEmpty
-                ? const EmptyView(
-                    message: 'No warehouse items found',
+                ? EmptyView(
+                    message: widget.lowStockOnly
+                        ? 'No warehouse stock alerts'
+                        : 'No warehouse items found',
                     icon: Icons.warehouse_outlined,
                   )
                 : ListView.builder(
@@ -318,22 +361,29 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
               ),
               const SizedBox(height: 12),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
                 children: [
-                  _buildStockInfo(
-                    'Current Stock',
-                    '${item.quantity} ${item.unitOfMeasure}',
-                    alertColor,
+                  Expanded(
+                    child: _buildStockInfo(
+                      'Current Stock',
+                      '${item.quantity} ${item.unitOfMeasure}',
+                      alertColor,
+                    ),
                   ),
-                  _buildStockInfo(
-                    'Reorder Level',
-                    '${item.reorderLevel} ${item.unitOfMeasure}',
-                    AppColors.textSecondary,
+                  Expanded(
+                    child: _buildStockInfo(
+                      'Reorder Level',
+                      '${item.reorderLevel} ${item.unitOfMeasure}',
+                      AppColors.textSecondary,
+                    ),
                   ),
-                  _buildStockInfo(
-                    'Unit Cost',
-                    Formatters.currency(item.unitCost),
-                    AppColors.textSecondary,
+                  Expanded(
+                    child: _buildStockInfo(
+                      'Unit Cost',
+                      Formatters.currency(item.unitCost),
+                      AppColors.textSecondary,
+                    ),
                   ),
                 ],
               ),

@@ -1,7 +1,9 @@
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/constants/api_endpoints.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/enums/user_role.dart';
 import '../../../models/notification.dart';
@@ -12,7 +14,9 @@ import '../../../widgets/common/error_view.dart';
 import '../../../widgets/common/loading_view.dart';
 
 class NotificationScreen extends StatefulWidget {
-  const NotificationScreen({super.key});
+  const NotificationScreen({super.key, this.highlightedId});
+
+  final String? highlightedId;
 
   @override
   State<NotificationScreen> createState() => _NotificationScreenState();
@@ -75,7 +79,14 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
           final notifications = _showUnreadOnly
               ? provider.notifications.where((n) => !n.isRead).toList()
-              : provider.notifications;
+              : [
+                  ...provider.notifications.where(
+                    (n) => n.id == widget.highlightedId,
+                  ),
+                  ...provider.notifications.where(
+                    (n) => n.id != widget.highlightedId,
+                  ),
+                ];
 
           if (notifications.isEmpty) {
             return EmptyView(
@@ -221,55 +232,45 @@ class _NotificationScreenState extends State<NotificationScreen> {
   void _navigateToReference(NotificationItem notification) {
     final route = notification.route?.trim().replaceFirst(RegExp(r'^/+'), '');
     final referenceId = notification.referenceId;
+    final type = notification.referenceType?.split('\\').last.toLowerCase();
+    final role = context.read<AuthProvider>().userRole;
+    final router = GoRouter.of(context);
 
-    if (route != null && route.isNotEmpty) {
-      switch (route) {
-        case 'staff/orders/detail':
-        case 'staff/order-detail':
-          if (referenceId == null) return;
-          GoRouter.of(context).push('/staff/orders/detail', extra: referenceId);
-          return;
-        case 'franchise/orders/detail':
-        case 'franchise/order-detail':
-          if (referenceId == null) return;
-          GoRouter.of(
-            context,
-          ).push('/franchise/order-detail', extra: referenceId);
-          return;
-        case 'finance/payments/detail':
-        case 'finance/payment-detail':
-          if (referenceId == null) return;
-          GoRouter.of(context).push(_paymentRoute, extra: referenceId);
-          return;
-        default:
-          break;
+    if (type == 'payment' ||
+        type == 'paymentsubmission' ||
+        route == 'finance/payments/detail' ||
+        route == 'finance/payment-detail' ||
+        route == 'franchise/payments/detail') {
+      if (role == UserRole.financeDepartment && referenceId != null) {
+        router.push('/finance/payment-detail', extra: referenceId);
+      } else if (role == UserRole.franchisePartner) {
+        router.push('/franchise/payment');
+      } else if (role == UserRole.systemAdministrator) {
+        launchUrl(
+          Uri.parse(ApiEndpoints.baseUrl).replace(path: '/admin/payments'),
+          mode: LaunchMode.externalApplication,
+        );
       }
-    }
-
-    if (referenceId == null) {
       return;
     }
 
-    switch (notification.referenceType) {
-      case 'order':
-        GoRouter.of(context).push(
-          context.read<AuthProvider>().userRole == UserRole.franchisePartner
-              ? '/franchise/order-detail'
-              : '/staff/orders/detail',
-          extra: referenceId,
-        );
-        break;
-      case 'payment':
-        GoRouter.of(context).push(_paymentRoute, extra: referenceId);
-        break;
-      default:
-        break;
+    if (route == 'operations/returns' || route == 'operations/requests') {
+      router.push('/$route');
+      return;
     }
-  }
 
-  String get _paymentRoute {
-    return context.read<AuthProvider>().userRole == UserRole.financeDepartment
-        ? '/finance/payment-detail'
-        : '/franchise/payment';
+    if (referenceId != null &&
+        (type == 'order' ||
+            route == 'staff/orders/detail' ||
+            route == 'staff/order-detail' ||
+            route == 'franchise/orders/detail' ||
+            route == 'franchise/order-detail')) {
+      router.push(
+        role == UserRole.franchisePartner
+            ? '/franchise/order-detail'
+            : '/staff/order-detail',
+        extra: referenceId,
+      );
+    }
   }
 }

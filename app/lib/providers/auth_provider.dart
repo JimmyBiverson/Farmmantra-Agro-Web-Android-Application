@@ -52,10 +52,14 @@ class AuthProvider extends ChangeNotifier {
         _syncToken(savedToken);
         _user = await _apiService.getProfile();
         _syncRole(_user?.role);
-        await NotificationService().registerAuthenticatedDevice();
+        final user = _user;
+        if (user != null) {
+          await NotificationService().registerAuthenticatedDevice(user.id);
+        }
       }
     } catch (e) {
       // Token invalid or network error — clear and proceed to login
+      await NotificationService().clearAuthenticatedDevice();
       await _storage.clearAuthData();
       _syncToken(null);
       _syncRole(null);
@@ -82,13 +86,13 @@ class AuthProvider extends ChangeNotifier {
 
       _user = User.fromJson(response['user']);
       _syncRole(_user?.role);
-      await NotificationService().registerAuthenticatedDevice();
 
       await _storage.saveToken(token!);
       if (response['refresh_token'] != null) {
         await _storage.saveRefreshToken(response['refresh_token']);
       }
       await _storage.saveUser(response['user']);
+      await NotificationService().registerAuthenticatedDevice(_user!.id);
 
       _isLoading = false;
       notifyListeners();
@@ -133,6 +137,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    await NotificationService().clearAuthenticatedDevice();
     try {
       await _apiService.logout();
     } catch (_) {

@@ -192,8 +192,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     );
   }
 
-  void _showAddCustomerSheet(BuildContext context) {
-    showModalBottomSheet(
+  void _showAddCustomerSheet(BuildContext context) =>
+      showAddCustomerSheet(context);
+}
+
+Future<void> showAddCustomerSheet(BuildContext context) =>
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -201,8 +205,6 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       ),
       builder: (_) => const _AddCustomerSheet(),
     );
-  }
-}
 
 class _AddCustomerSheet extends StatefulWidget {
   const _AddCustomerSheet();

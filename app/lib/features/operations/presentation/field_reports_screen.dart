@@ -17,7 +17,8 @@ const fieldActivities = [
 const operationsPlatform = MethodChannel('farmmantra/operations');
 
 class FieldZonesScreen extends StatefulWidget {
-  const FieldZonesScreen({super.key});
+  const FieldZonesScreen({super.key, this.activity});
+  final String? activity;
   @override
   State<FieldZonesScreen> createState() => _FieldZonesScreenState();
 }
@@ -146,19 +147,21 @@ class _FieldZonesScreenState extends State<FieldZonesScreen> {
   }
 
   Future<void> checkin(Map<String, dynamic> zone) async {
-    final activity = await showDialog<String>(
-      context: context,
-      builder: (d) => SimpleDialog(
-        title: const Text('Field activity'),
-        children: [
-          for (final a in fieldActivities)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(d, a),
-              child: Text(a),
-            ),
-        ],
-      ),
-    );
+    final activity =
+        widget.activity ??
+        await showDialog<String>(
+          context: context,
+          builder: (d) => SimpleDialog(
+            title: const Text('Field activity'),
+            children: [
+              for (final a in fieldActivities)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(d, a),
+                  child: Text(a),
+                ),
+            ],
+          ),
+        );
     if (activity == null || !mounted) return;
     final withPhoto = await showDialog<bool>(
       context: context,
@@ -372,8 +375,14 @@ class _ZoneFormScreenState extends State<ZoneFormScreen> {
 }
 
 class ExportReportsScreen extends StatefulWidget {
-  const ExportReportsScreen({super.key, this.franchiseOnly = false});
+  const ExportReportsScreen({
+    super.key,
+    this.franchiseOnly = false,
+    this.report,
+  });
+
   final bool franchiseOnly;
+  final String? report;
   @override
   State<ExportReportsScreen> createState() => _ExportReportsScreenState();
 }
@@ -399,15 +408,18 @@ class _ExportReportsScreenState extends State<ExportReportsScreen> {
           'Download current records as Excel workbooks. Files are saved to Downloads/Farmmantra on Android.',
         ),
         const SizedBox(height: 24),
-        for (final e in {
-          if (!widget.franchiseOnly) 'warehouse': 'Central warehouse stock',
-          'franchise_stock': 'Franchise stock',
-          if (!widget.franchiseOnly) ...{
-            'outstanding': 'Outstanding balances & ageing',
-            'sales': 'Combined sales & margins',
-            'expenses': 'Expense register',
-          },
-        }.entries)
+        for (final e
+            in {
+              if (!widget.franchiseOnly) 'warehouse': 'Central warehouse stock',
+              'franchise_stock': 'Franchise stock',
+              if (!widget.franchiseOnly) ...{
+                'outstanding': 'Outstanding balances & ageing',
+                'sales': 'Combined sales & margins',
+                'expenses': 'Expense register',
+              },
+            }.entries.where(
+              (entry) => widget.report == null || entry.key == widget.report,
+            ))
           WorkspaceTile(
             title: e.value,
             subtitle: busy == e.key ? 'Preparing workbook…' : 'Download .xlsx',

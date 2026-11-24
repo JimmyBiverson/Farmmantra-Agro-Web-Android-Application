@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_colors.dart';
@@ -26,6 +27,26 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
   /// 'credit' = pay later within the credit limit; 'cash' = pay (mobile
   /// money / bank) before the warehouse dispatches.
   String _paymentTerms = 'credit';
+
+  Widget _paymentChoice(String value, String label) {
+    final selected = _paymentTerms == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : AppColors.textPrimary,
+        fontWeight: FontWeight.w600,
+      ),
+      selectedColor: AppColors.primaryGreen,
+      backgroundColor: Colors.white,
+      side: const BorderSide(color: AppColors.primaryGreen),
+      onSelected: (_) {
+        HapticFeedback.selectionClick();
+        setState(() => _paymentTerms = value);
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -272,27 +293,34 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  spacing: 12,
                   children: [
-                    Text(
-                      'Total (${items.length} items)',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: AppColors.textSecondary,
+                    Expanded(
+                      child: Text(
+                        'Total (${items.length} items)',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                     ),
-                    Text(
-                      Formatters.currency(total),
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
+                    Flexible(
+                      child: Text(
+                        Formatters.currency(total),
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
                   children: [
                     const Text(
                       'Payment:',
@@ -301,19 +329,8 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
                         color: AppColors.textSecondary,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('Credit'),
-                      selected: _paymentTerms == 'credit',
-                      onSelected: (_) =>
-                          setState(() => _paymentTerms = 'credit'),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('Cash'),
-                      selected: _paymentTerms == 'cash',
-                      onSelected: (_) => setState(() => _paymentTerms = 'cash'),
-                    ),
+                    _paymentChoice('credit', 'Credit'),
+                    _paymentChoice('cash', 'Cash'),
                   ],
                 ),
                 const SizedBox(height: 12),

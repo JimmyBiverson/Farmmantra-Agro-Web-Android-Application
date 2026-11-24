@@ -1,31 +1,35 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/api_service.dart';
+import '../models/notification.dart';
+import '../providers/notification_provider.dart';
 import '../screens/shared/notifications/notification_screen.dart';
 
-const _notificationChannelId = 'agro_alerts';
+const _notificationChannelId = 'farmmantra_workflow_alerts';
 const _unreadBadgeKey = 'notification_unread_count';
+const _ownerKey = 'notification_account_id';
+const _openedKey = 'notification_app_opened_at';
+const _deliveredKey = 'notification_recent_delivery_ids';
+const _trayAlertId = 7341;
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  try {
-    await Firebase.initializeApp();
-  } catch (_) {
-    // Firebase may be unavailable in local builds without native config.
-  }
-  await NotificationService().showRemoteMessage(message);
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  await NotificationService().showRemoteMessage(message, background: true);
 }
 
-/// Plays a synthesized professional chime using a pure Dart tone via
-/// HapticFeedback (no native plugin required). For richer audio, swap
-/// AudioPlayer when the package is added to pubspec.yaml.
-class NotificationService {
+class NotificationService with WidgetsBindingObserver {
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
@@ -37,22 +41,32 @@ class NotificationService {
   ApiService? _apiService;
   FirebaseMessaging? _messaging;
   bool _initialized = false;
+  bool _localReady = false;
   int _unreadCount = 0;
+  String? _userId;
+  String? _deviceToken;
+  Map<String, dynamic>? _pendingTap;
 
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  static Future<void> initializeFirebase() async {
-    // Firebase initialization is performed in main before this handler runs.
-  }
+  bool get _native =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<void> init({ApiService? apiService}) async {
     if (_initialized) return;
     _apiService = apiService;
+    _initialized = true;
+    WidgetsBinding.instance.addObserver(this);
+    if (!_native) return;
     final preferences = await SharedPreferences.getInstance();
     _unreadCount = preferences.getInt(_unreadBadgeKey) ?? 0;
 
     await _initializeLocalNotifications();
+    final launch = await _localNotifications.getNotificationAppLaunchDetails();
+    if (launch?.didNotificationLaunchApp == true) {
+      _onNotificationResponse(launch!.notificationResponse!);
+    }
     try {
       final messaging = FirebaseMessaging.instance;
       _messaging = messaging;
@@ -62,20 +76,24 @@ class NotificationService {
         sound: false,
       );
       messaging.onTokenRefresh.listen((token) async {
-        await _apiService?.updateDeviceToken(token);
+        if (_userId != null) await _registerToken(token);
       });
       FirebaseMessaging.onMessage.listen(showRemoteMessage);
+      FirebaseMessaging.onMessageOpenedApp.listen(
+        (message) => _handleTap(message.data),
+      );
+      final initial = await messaging.getInitialMessage();
+      if (initial != null) _handleTap(initial.data);
     } catch (error) {
       debugPrint('Push notifications unavailable: $error');
     }
-    _initialized = true;
   }
 
   Future<void> _initializeLocalNotifications() async {
-    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const ios = DarwinInitializationSettings();
+    if (_localReady) return;
+    const android = AndroidInitializationSettings('ic_status_notification');
     await _localNotifications.initialize(
-      const InitializationSettings(android: android, iOS: ios),
+      const InitializationSettings(android: android),
       onDidReceiveNotificationResponse: _onNotificationResponse,
     );
     final androidPlugin = _localNotifications
@@ -86,7 +104,7 @@ class NotificationService {
     await androidPlugin?.createNotificationChannel(
       const AndroidNotificationChannel(
         _notificationChannelId,
-        'Agro alerts',
+        'Farmmantra alerts',
         description: 'Important order, payment, and delivery alerts.',
         importance: Importance.max,
         playSound: true,
@@ -94,72 +112,237 @@ class NotificationService {
         showBadge: true,
       ),
     );
+    _localReady = true;
   }
 
-  Future<void> registerAuthenticatedDevice() async {
+  Future<void> registerAuthenticatedDevice(String userId) async {
     if (!_initialized) return;
-    await _localNotifications
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.requestNotificationsPermission();
-    final messaging = _messaging;
-    if (messaging == null) return;
-    await messaging.requestPermission(alert: true, badge: true, sound: true);
-    final token = await messaging.getToken();
-    if (token != null) await _apiService?.updateDeviceToken(token);
+    final preferences = await SharedPreferences.getInstance();
+    if (preferences.getString(_ownerKey) != userId && _localReady) {
+      await _localNotifications.cancel(_trayAlertId);
+      await preferences.remove(_deliveredKey);
+    }
+    _userId = userId;
+    await preferences.setString(_ownerKey, userId);
+    unawaited(_acknowledgeOpen());
+    if (!_native) return;
+
+    unawaited(_registerForPush());
   }
 
-  Future<void> showRemoteMessage(RemoteMessage message) async {
-    await _initializeLocalNotifications();
+  Future<void> _registerForPush() async {
+    try {
+      final allowed = await _localNotifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+      final token = allowed == false ? null : await _messaging?.getToken();
+      if (token != null && _userId != null) await _registerToken(token);
+    } catch (error) {
+      debugPrint('Push registration unavailable: $error');
+    }
+  }
+
+  Future<void> _registerToken(String token) async {
+    await _apiService?.updateDeviceToken(token);
+    _deviceToken = token;
+  }
+
+  Future<void> clearAuthenticatedDevice() async {
+    if (!_initialized) return;
+    _userId = null;
+    _pendingTap = null;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(_ownerKey);
+    await preferences.remove(_openedKey);
+    await preferences.remove(_deliveredKey);
+    await setUnreadCount(0);
+    final token = _deviceToken;
+    _deviceToken = null;
+    if (token != null) {
+      try {
+        await _apiService
+            ?.removeDeviceToken(token)
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // An expired session can still clear the local account binding.
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_acknowledgeOpen());
+      _refreshBadge();
+    }
+  }
+
+  Future<void> _acknowledgeOpen() async {
+    if (_userId == null) return;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(
+      _openedKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    await acknowledgeReminder();
+  }
+
+  Future<void> acknowledgeReminder([String? id]) async {
+    if (_userId == null) return;
+    try {
+      await _apiService?.acknowledgeNotificationReminders(id);
+    } catch (_) {
+      // The next foreground check can acknowledge again after reconnecting.
+    }
+  }
+
+  void _refreshBadge() {
+    final context = navigatorKey.currentContext;
+    if (context != null && context.mounted && _userId != null) {
+      unawaited(context.read<NotificationProvider?>()?.refreshUnreadCount());
+    }
+  }
+
+  Future<bool> claimAlert(String id, {String? sentAt}) async {
+    final preferences = await SharedPreferences.getInstance();
+    final delivered = preferences.getStringList(_deliveredKey) ?? [];
+    final key = sentAt == null ? id : '$id:$sentAt';
+    if (delivered.contains(key)) return false;
+    await preferences.setStringList(_deliveredKey, [
+      ...delivered.skip(delivered.length > 49 ? delivered.length - 49 : 0),
+      key,
+    ]);
+    return true;
+  }
+
+  Future<void> showRemoteMessage(
+    RemoteMessage message, {
+    bool background = false,
+  }) async {
+    if (!_native) return;
+    final preferences = await SharedPreferences.getInstance();
+    if (background) await preferences.reload();
+    final userId = message.data['user_id']?.toString();
+    if (userId == null || userId != preferences.getString(_ownerKey)) return;
     final notification = message.notification;
     final title = notification?.title ?? message.data['title']?.toString();
-    final body = notification?.body ?? message.data['message']?.toString();
+    final body =
+        notification?.body ??
+        (message.data['body'] ?? message.data['message'])?.toString();
+    final id = message.data['notification_id']?.toString();
     if (title == null || body == null) return;
+    final reminder = message.data['is_reminder'] == '1';
+    final opened = DateTime.tryParse(preferences.getString(_openedKey) ?? '');
+    final created = DateTime.tryParse(
+      message.data['created_at']?.toString() ?? '',
+    );
+    if (reminder &&
+        (!background ||
+            (opened != null && created != null && !created.isAfter(opened)))) {
+      if (!background) unawaited(acknowledgeReminder(id));
+      return;
+    }
 
     final suppliedCount = int.tryParse(
       message.data['unread_count']?.toString() ?? '',
     );
-    await setUnreadCount(suppliedCount ?? (_unreadCount + 1));
-
+    final currentCount = preferences.getInt(_unreadBadgeKey) ?? 0;
+    await _initializeLocalNotifications();
+    await setUnreadCount(suppliedCount ?? currentCount + (reminder ? 0 : 1));
+    if (id != null &&
+        !await claimAlert(
+          id,
+          sentAt: reminder ? message.data['sent_at']?.toString() : null,
+        )) {
+      return;
+    }
     await _localNotifications.show(
-      message.messageId?.hashCode ?? message.hashCode,
+      _trayAlertId,
       title,
       body,
       NotificationDetails(
         android: AndroidNotificationDetails(
           _notificationChannelId,
-          'Agro alerts',
+          'Farmmantra alerts',
           channelDescription: 'Important order, payment, and delivery alerts.',
           importance: Importance.max,
           priority: Priority.max,
           playSound: true,
           enableVibration: true,
           fullScreenIntent: false,
+          onlyAlertOnce: false,
           number: _unreadCount,
-        ),
-        iOS: DarwinNotificationDetails(
-          presentAlert: true,
-          presentBadge: true,
-          presentSound: true,
-          badgeNumber: _unreadCount,
         ),
       ),
       payload: jsonEncode(message.data),
     );
+    if (!background) {
+      if (id != null) unawaited(acknowledgeReminder(id));
+      _refreshBadge();
+    }
+  }
+
+  Future<bool> showPolledAlert(NotificationItem alert, int count) async {
+    if (!_native || !_localReady || _userId == null) return false;
+    final android = _localNotifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (await android?.areNotificationsEnabled() == false) return false;
+    await showRemoteMessage(
+      RemoteMessage(
+        data: {
+          'user_id': _userId,
+          'notification_id': alert.id,
+          'title': alert.title,
+          'body': alert.message,
+          'unread_count': count.toString(),
+        },
+      ),
+    );
+    return true;
   }
 
   Future<void> setUnreadCount(int count) async {
     _unreadCount = count < 0 ? 0 : count;
+    if (!_native || !_localReady) return;
     final preferences = await SharedPreferences.getInstance();
     await preferences.setInt(_unreadBadgeKey, _unreadCount);
+    if (_unreadCount == 0) {
+      await _localNotifications.cancel(_trayAlertId);
+    }
   }
 
   void _onNotificationResponse(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null || payload.isEmpty) return;
+    try {
+      final data = jsonDecode(payload);
+      if (data is Map<String, dynamic>) _handleTap(data);
+    } on FormatException {
+      return;
+    }
+  }
+
+  void _handleTap(Map<String, dynamic> data) {
+    _pendingTap = data;
+    openPendingNotification();
+  }
+
+  void openPendingNotification() {
     final navigator = navigatorKey.currentState;
-    if (navigator == null) return;
+    final data = _pendingTap;
+    if (navigator == null || data == null || _userId == null) return;
+    _pendingTap = null;
+    if (data['user_id']?.toString() != _userId) return;
     navigator.push(
-      MaterialPageRoute(builder: (_) => const NotificationScreen()),
+      MaterialPageRoute(
+        builder: (_) => NotificationScreen(
+          highlightedId: data['notification_id']?.toString(),
+        ),
+      ),
     );
   }
 

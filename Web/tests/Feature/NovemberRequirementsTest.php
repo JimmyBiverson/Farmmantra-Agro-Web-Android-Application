@@ -99,7 +99,8 @@ class NovemberRequirementsTest extends TestCase
             ->assertCreated()->json('data.id');
         $this->assertDatabaseHas('franchise_inventories', ['franchise_id' => $this->franchise->id, 'product_id' => $this->product->id, 'quantity' => 6]);
         $this->getJson('/api/v1/operations/dashboard')->assertOk()
-            ->assertJsonPath('data.office_sales_count_today', 1)->assertJsonPath('data.office_recent_sales.0.id', $sale);
+            ->assertJsonPath('data.office_sales_count_today', 1)->assertJsonPath('data.office_recent_sales.0.id', $sale)
+            ->assertJsonPath('data.office_sales_by_tier.retailer', 2400);
         $this->getJson('/api/v1/operations/office-sales/'.$sale)->assertOk()->assertJsonPath('data.customer.id', $customer);
 
         Sanctum::actingAs(User::factory()->create(['role_id' => $clerk->role_id, 'franchise_id' => $this->franchise->id, 'is_active' => true]));

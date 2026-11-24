@@ -27,6 +27,8 @@ abstract class ApiService {
   Future<User> updateProfile(Map<String, dynamic> data);
   Future<User> uploadAvatar(List<int> fileBytes, String fileName);
   Future<void> updateDeviceToken(String token);
+  Future<void> removeDeviceToken(String token);
+  Future<void> acknowledgeNotificationReminders([String? notificationId]);
 
   // Products
   Future<List<ProductCategory>> getCategories();

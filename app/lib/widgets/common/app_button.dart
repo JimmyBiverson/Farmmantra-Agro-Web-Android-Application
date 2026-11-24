@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 
 class AppButton extends StatelessWidget {
@@ -25,6 +26,12 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final action = isLoading || onPressed == null
+        ? null
+        : () {
+            HapticFeedback.selectionClick();
+            onPressed!();
+          };
     final child = isLoading
         ? SizedBox(
             height: 20,
@@ -51,7 +58,7 @@ class AppButton extends StatelessWidget {
 
     if (isOutlined) {
       return OutlinedButton(
-        onPressed: isLoading ? null : onPressed,
+        onPressed: action,
         style: OutlinedButton.styleFrom(
           padding: padding,
           foregroundColor: foregroundColor,
@@ -61,7 +68,7 @@ class AppButton extends StatelessWidget {
     }
 
     return ElevatedButton(
-      onPressed: isLoading ? null : onPressed,
+      onPressed: action,
       style: ElevatedButton.styleFrom(
         backgroundColor: backgroundColor,
         foregroundColor: foregroundColor,

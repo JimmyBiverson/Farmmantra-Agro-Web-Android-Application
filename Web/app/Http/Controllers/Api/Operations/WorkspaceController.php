@@ -180,10 +180,17 @@ class WorkspaceController extends Controller
         $stock = FranchiseInventory::where('franchise_id', $actor->franchise_id)
             ->whereHas('product', fn ($query) => $query->where('is_active', true));
         $recent = $sales->latest('id')->limit(4)->get(['id', 'sale_number', 'sale_date', 'final_amount', 'payment_method', 'payment_status']);
+        $byTier = (clone $today)->selectRaw('price_tier, SUM(final_amount) as total')
+            ->groupBy('price_tier')->pluck('total', 'price_tier');
 
         return [
             'office_sales_today' => (float) (clone $today)->sum('final_amount'),
             'office_sales_count_today' => $today->count(),
+            'office_sales_by_tier' => [
+                'retailer' => (float) $byTier->get('retailer', 0),
+                'farmer' => (float) $byTier->get('farmer', 0),
+                'other' => (float) $byTier->except(['retailer', 'farmer'])->sum(),
+            ],
             'office_stock_skus' => (clone $stock)->where('quantity', '>', 0)->count(),
             'office_low_stock' => $stock->whereColumn('quantity', '<=', 'reorder_level')->count(),
             'office_recent_sales' => $recent,

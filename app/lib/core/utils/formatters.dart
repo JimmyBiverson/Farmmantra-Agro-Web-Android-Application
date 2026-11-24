@@ -4,6 +4,7 @@ class Formatters {
   Formatters._();
 
   static final _currencyFormat = NumberFormat('#,##0');
+  static final _compactFormat = NumberFormat.compact(locale: 'en');
   static final _decimalFormat = NumberFormat('#,##0.00');
   static final _dateFormat = DateFormat('dd MMM yyyy');
   static final _dateTimeFormat = DateFormat('dd MMM yyyy, hh:mm a');
@@ -21,6 +22,9 @@ class Formatters {
     final num value = amount is String ? (num.tryParse(amount) ?? 0) : amount;
     return _currencyFormat.format(value);
   }
+
+  static String compactCurrency(Object? amount) =>
+      amount == null ? '—' : 'UGX ${_compactFormat.format(toNum(amount))}';
 
   static String decimal(dynamic value) {
     if (value == null) return '0.00';

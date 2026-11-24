@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../core/exceptions/app_exception.dart';
 import '../models/notification.dart';
@@ -42,18 +44,30 @@ class NotificationProvider extends ChangeNotifier {
     try {
       final previousIds = _notifications.map((n) => n.id).toSet();
       final loaded = await _apiService.getNotifications(unreadOnly: unreadOnly);
+      _notifications = loaded;
+      if (unreadOnly != true) {
+        try {
+          _unreadCount = await _apiService.getUnreadNotificationCount();
+        } catch (_) {
+          _unreadCount = loaded
+              .where((notification) => !notification.isRead)
+              .length;
+        }
+        await NotificationService().setUnreadCount(_unreadCount);
+      }
       if (silent && _hasLoaded) {
         final incoming = loaded.where(
           (n) => !previousIds.contains(n.id) && !n.isRead,
         );
         if (incoming.isNotEmpty) {
-          _latestIncoming = incoming.first;
+          final alert = incoming.first;
+          final notifications = NotificationService();
+          if (!await notifications.showPolledAlert(alert, _unreadCount) &&
+              await notifications.claimAlert(alert.id)) {
+            _latestIncoming = alert;
+            unawaited(notifications.acknowledgeReminder(alert.id));
+          }
         }
-      }
-      _notifications = loaded;
-      if (unreadOnly != true) {
-        _unreadCount = _notifications.where((n) => !n.isRead).length;
-        await NotificationService().setUnreadCount(_unreadCount);
       }
       _hasLoaded = true;
       _isLoading = false;
@@ -71,7 +85,7 @@ class NotificationProvider extends ChangeNotifier {
       final index = _notifications.indexWhere((n) => n.id == id);
       if (index != -1 && !_notifications[index].isRead) {
         _notifications[index] = _notifications[index].copyWith(isRead: true);
-        _unreadCount = (_unreadCount - 1).clamp(0, _notifications.length);
+        if (_unreadCount > 0) _unreadCount--;
         await NotificationService().setUnreadCount(_unreadCount);
         notifyListeners();
       }

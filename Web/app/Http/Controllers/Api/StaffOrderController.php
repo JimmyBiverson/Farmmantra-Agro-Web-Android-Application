@@ -159,6 +159,12 @@ class StaffOrderController extends Controller
             $order->id,
             'franchise/orders/detail',
         );
+        NotificationService::send(
+            User::activeAdministrators()->whereKeyNot($request->user()->id)->pluck('id')->all(),
+            'Order quantities adjusted — '.$order->order_number,
+            'The warehouse changed quantities for this order. Review the updated totals.',
+            'order', Order::class, $order->id, 'staff/orders/detail',
+        );
 
         return response()->json(['message' => 'Order items adjusted.', 'data' => $order->fresh(['items.product.category'])]);
     }
@@ -217,6 +223,12 @@ class StaffOrderController extends Controller
             Order::class,
             $order->id,
             'franchise/orders/detail',
+        );
+        NotificationService::send(
+            User::activeAdministrators()->whereKeyNot($request->user()->id)->pluck('id')->all(),
+            'Delivery issue — '.$order->order_number,
+            'Delivery was declined: '.$request->reason,
+            'delivery', Order::class, $order->id, 'staff/orders/detail',
         );
 
         return response()->json(['message' => 'Delivery declined.', 'data' => $order->fresh()]);

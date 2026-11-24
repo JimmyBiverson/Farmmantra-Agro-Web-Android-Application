@@ -1,15 +1,12 @@
 # Local development and testing
 
-## Phone connection fix — 13 November 2026
+## Android API and release build
 
-Plain `flutter run` and `flutter build apk` now default to
-`https://farmmantra.duckdns.org/api/v1`. The old IP address with port 8000 was a
-development-server address, not the hosted CloudPanel HTTPS API. An explicit
-`--dart-define=API_BASE_URL=...` still overrides the default. Remove old overrides
-from your run command or IDE launch configuration when testing the hosted server.
-Stop the running app and run `flutter run` again; hot reload does not reliably
-replace a compiled endpoint constant. No Laravel source change or Web re-upload
-is required for this endpoint correction. Local/emulator overrides are shown below.
+Plain `flutter run` and `flutter build apk` connect to
+`https://app.farmmantra.ug/api/v1`. Remove any old `API_BASE_URL` overrides in
+your terminal or IDE before building for the hosted server. For local testing,
+pass `--dart-define=API_BASE_URL=...` and restart or rebuild the app to apply
+the compiled endpoint.
 
 ## Branding and product-photo update — 12 November 2026
 
@@ -76,7 +73,7 @@ Admin product upload and open its image on the catalog. The Android source chang
 require a new APK; uploading PHP alone does not update an installed Android app:
 
 ```sh
-flutter build apk --release --dart-define=API_BASE_URL=https://farmmantra.duckdns.org/api/v1
+flutter build apk --release
 ```
 
 Configure release signing before distributing a production APK. Admin artwork
@@ -232,10 +229,14 @@ php artisan schedule:work
 
 The role seeder always installs the new roles. Demo accounts are created only with local APP_ENV, enabled DEMO_DATA and a configured DEMO_PASSWORD in the ignored environment file. New account emails are saleshead@farmmantra.co.ug and agronomist@farmmantra.co.ug; their password comes from DEMO_PASSWORD. Existing accounts are unchanged.
 
-Daily operational alerts are scheduled at 08:00 Africa/Kampala. In production, configure the standard once-per-minute Laravel schedule:run cron and the existing queue worker. Firebase/SMS configuration remains deferred. Admin can configure targets, field zones and draft knowledge through /workspace. Publish only client-approved crop guidance and actual product photographs.
+Daily operational alerts run at 08:00 Africa/Kampala. Ten-minute unread reminders also use Laravel's scheduler. Run migrations, keep the queue worker running, and call `php artisan schedule:run` once per minute in production.
+
+Android and browser push use the same Firebase project. Set `FCM_PROJECT_ID` and `FCM_SERVICE_ACCOUNT_JSON` (the path to the private service account file) on the server. Build Android with the matching `app/android/app/google-services.json`. To enable browser push, also set `FCM_WEB_API_KEY`, `FCM_WEB_APP_ID`, `FCM_WEB_MESSAGING_SENDER_ID`, and `FCM_WEB_VAPID_KEY`. Enable browser alerts in the web notification center on an HTTPS connection.
+
+Admin can configure targets, field zones and draft knowledge through /workspace. Publish only client-approved crop guidance and actual product photographs.
 
 Role-specific mobile entry/configuration files are in app/lib/screens/admin, sales_head, agronomist, warehouse, franchise and finance. Shared request, return, knowledge, target and field-report screens live in app/lib/features/operations; edit those for shared behavior.
 
-The earlier IP addresses above describe historical builds. The API endpoint is configured in app/lib/core/constants/api_endpoints.dart and can be overridden with --dart-define=API_BASE_URL when building. The latest local ARM64 APK preserves the workspace's existing default endpoint (192.168.1.10:8000/api/v1); that local endpoint edit is intentionally not committed. Use your PC's current reachable LAN address for phone testing. Output: app/build/app/outputs/flutter-apk/app-debug.apk.
+Use the current reachable LAN address to test against a local backend on a phone. Hosted release builds use `https://app.farmmantra.ug/api/v1` and write `app/build/app/outputs/flutter-apk/app-release.apk`.
 
 On 11 November MySQL was stopped, so rerun migrations after starting it. Local database migration status and physical Android GPS/download acceptance must be checked before demonstrating live transactions.

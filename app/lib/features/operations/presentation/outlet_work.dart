@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/customer_provider.dart';
+import '../../../core/utils/formatters.dart';
 import '../data/operations_api.dart';
 import 'field_reports_screen.dart';
 import 'workspace_ui.dart';
@@ -14,6 +16,12 @@ class CountOutbox {
   static final _active = <String>{};
   static String prefix(OperationsApi api, String user) =>
       'counts:${api.uri('')}:$user:';
+  static Future<int> pendingCount(OperationsApi api, String user) async {
+    final prefs = await SharedPreferences.getInstance();
+    final keyPrefix = prefix(api, user);
+    return prefs.getKeys().where((key) => key.startsWith(keyPrefix)).length;
+  }
+
   static Future<void> flush(OperationsApi api, String user) async {
     final keyPrefix = prefix(api, user);
     if (!_active.add(keyPrefix)) return;
@@ -44,7 +52,15 @@ class CountOutbox {
 
 class OutletWork extends StatefulWidget {
   final bool office;
-  const OutletWork({super.key, this.office = false});
+  final bool stockOnly, lowStock;
+  final int? initialOutlet;
+  const OutletWork({
+    super.key,
+    this.office = false,
+    this.stockOnly = false,
+    this.lowStock = false,
+    this.initialOutlet,
+  });
   @override
   State<OutletWork> createState() => _OutletWorkState();
 }
@@ -59,22 +75,29 @@ class _OutletWorkState extends State<OutletWork> {
   String? snapshot, notice, photo;
   Map<String, dynamic> evidence = {};
   int? outlet;
+  int? customer;
   String tier = 'farmer', payment = 'cash';
   bool busy = false;
+  int inventoryVersion = 0;
   @override
   void initState() {
     super.initState();
     api = operationsApi(context);
     user = context.read<AuthProvider>().user!.id;
     cache = 'inventory:${api.uri('')}:$user';
-    load();
+    load(initial: true);
+    if (widget.office && !widget.stockOnly) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<CustomerProvider>().loadCustomers();
+      });
+    }
   }
 
-  Future<void> load({int? id}) async {
+  Future<void> load({int? id, bool initial = false}) async {
     setState(() => busy = true);
     final prefs = await SharedPreferences.getInstance();
     final path = widget.office
-        ? 'office-stock'
+        ? (widget.stockOnly ? 'office-stock?all=1' : 'office-stock')
         : id == null
         ? 'stock-checks/outlets'
         : 'stock-checks/outlets/$id';
@@ -95,8 +118,16 @@ class _OutletWorkState extends State<OutletWork> {
       if (id == null && !widget.office) {
         outlets = OperationsApi.rows(data);
         recent = List<Map<String, dynamic>>.from(data['recent'] ?? []);
+        final selected = widget.initialOutlet;
+        if (initial &&
+            selected != null &&
+            outlets.any((row) => row['id'] == selected)) {
+          outlet = selected;
+          await load(id: selected);
+        }
       } else {
         items = OperationsApi.rows(data);
+        inventoryVersion++;
         snapshot = data['snapshot'];
         counts.clear();
         remarks.clear();
@@ -161,6 +192,7 @@ class _OutletWorkState extends State<OutletWork> {
           'items': lines,
           'payment_method': payment,
           'price_tier': tier,
+          if (customer != null) 'customer_id': customer,
         });
         if (!mounted) return;
         await load();
@@ -221,9 +253,17 @@ class _OutletWorkState extends State<OutletWork> {
     super.dispose();
   }
 
+  bool _isLow(Map<String, dynamic> row) =>
+      Formatters.toDouble(row['quantity']) <=
+      Formatters.toDouble(row['reorder_level']);
+
   @override
   Widget build(BuildContext context) => WorkspacePage(
-    title: widget.office ? 'Office sale' : 'Weekly stock count',
+    title: widget.stockOnly
+        ? (widget.lowStock ? 'Low outlet stock' : 'Outlet stock')
+        : widget.office
+        ? 'Office sale'
+        : 'Weekly stock count',
     child: ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -249,8 +289,44 @@ class _OutletWorkState extends State<OutletWork> {
                     load(id: id);
                   },
           ),
-        if (widget.office) ...[
+        if (widget.office && !widget.stockOnly) ...[
+          Consumer<CustomerProvider>(
+            builder: (context, provider, _) => DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue:
+                  provider.customers.any(
+                    (entry) => int.tryParse(entry.id) == customer,
+                  )
+                  ? customer
+                  : null,
+              hint: const Text('Walk-in customer'),
+              decoration: const InputDecoration(
+                labelText: 'Customer (optional)',
+              ),
+              items: [
+                const DropdownMenuItem(
+                  value: null,
+                  child: Text('Walk-in customer'),
+                ),
+                for (final entry in provider.customers)
+                  if (int.tryParse(entry.id) case final id?)
+                    DropdownMenuItem(value: id, child: Text(entry.name)),
+              ],
+              onChanged: (id) => setState(() {
+                customer = id;
+                tier =
+                    id != null &&
+                        provider.customers.any(
+                          (entry) =>
+                              int.tryParse(entry.id) == id && entry.isRetailer,
+                        )
+                    ? 'retailer'
+                    : 'farmer';
+              }),
+            ),
+          ),
           DropdownButtonFormField(
+            key: ValueKey(customer),
             initialValue: tier,
             decoration: const InputDecoration(labelText: 'Price list'),
             items: [
@@ -269,50 +345,54 @@ class _OutletWorkState extends State<OutletWork> {
             onChanged: (v) => setState(() => payment = v!),
           ),
         ],
+        if (widget.lowStock && !busy && notice == null && !items.any(_isLow))
+          const Text('No stock items are at or below their reorder level.'),
         for (final row in items)
-          Card(
-            key: ValueKey('$outlet-${row['product_id']}'),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${row['name']} · ${row['sku']}'),
-                  Text('System stock: ${row['quantity']} pieces'),
-                  TextFormField(
-                    decoration: InputDecoration(
-                      labelText: widget.office
-                          ? 'Sell pieces'
-                          : 'Physical count',
-                    ),
-                    keyboardType: TextInputType.number,
-                    onChanged: (s) => setState(() {
-                      final n = int.tryParse(s);
-                      if (n == null) {
-                        counts.remove(row['product_id']);
-                      } else {
-                        counts[row['product_id']] = n;
-                      }
-                    }),
-                  ),
-                  if (!widget.office &&
-                      counts.containsKey(row['product_id'])) ...[
-                    Text(
-                      'Difference: ${counts[row['product_id']]! - double.parse(row['quantity'].toString())}',
-                    ),
-                    if (counts[row['product_id']] !=
-                        double.parse(row['quantity'].toString()))
+          if (!widget.lowStock || _isLow(row))
+            Card(
+              key: ValueKey('$inventoryVersion-${row['product_id']}'),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${row['name']} · ${row['sku']}'),
+                    Text('System stock: ${row['quantity']} pieces'),
+                    if (!widget.stockOnly)
                       TextFormField(
-                        decoration: const InputDecoration(
-                          labelText: 'Reason for difference',
+                        decoration: InputDecoration(
+                          labelText: widget.office
+                              ? 'Sell pieces'
+                              : 'Physical count',
                         ),
-                        onChanged: (s) => remarks[row['product_id']] = s,
+                        keyboardType: TextInputType.number,
+                        onChanged: (s) => setState(() {
+                          final n = int.tryParse(s);
+                          if (n == null) {
+                            counts.remove(row['product_id']);
+                          } else {
+                            counts[row['product_id']] = n;
+                          }
+                        }),
                       ),
+                    if (!widget.office &&
+                        counts.containsKey(row['product_id'])) ...[
+                      Text(
+                        'Difference: ${counts[row['product_id']]! - double.parse(row['quantity'].toString())}',
+                      ),
+                      if (counts[row['product_id']] !=
+                          double.parse(row['quantity'].toString()))
+                        TextFormField(
+                          decoration: const InputDecoration(
+                            labelText: 'Reason for difference',
+                          ),
+                          onChanged: (s) => remarks[row['product_id']] = s,
+                        ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
         if (!widget.office && items.isNotEmpty)
           TextButton.icon(
             onPressed: busy ? null : capture,
@@ -323,7 +403,7 @@ class _OutletWorkState extends State<OutletWork> {
                   : 'Retake stock photograph',
             ),
           ),
-        if (items.isNotEmpty)
+        if (items.isNotEmpty && !widget.stockOnly)
           FilledButton(
             onPressed: busy ? null : submit,
             child: Text(widget.office ? 'Record sale' : 'Submit count'),

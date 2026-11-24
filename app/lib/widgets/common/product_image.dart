@@ -64,10 +64,12 @@ class ProductImage extends StatelessWidget {
     } else {
       content = Image.network(
         url,
+        semanticLabel: productName,
         width: width,
         height: height,
         cacheWidth: cacheW,
         cacheHeight: cacheH,
+        webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
         fit: fit,
         errorBuilder: (context, error, stackTrace) => fallback,
         loadingBuilder: (context, child, loadingProgress) {

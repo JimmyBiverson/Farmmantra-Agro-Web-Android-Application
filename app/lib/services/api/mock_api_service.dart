@@ -11,6 +11,14 @@ import '../../models/notification.dart';
 import 'api_service.dart';
 
 class MockApiService implements ApiService {
+  @override
+  Future<void> removeDeviceToken(String token) async {}
+
+  @override
+  Future<void> acknowledgeNotificationReminders([
+    String? notificationId,
+  ]) async {}
+
   User? _currentUser;
   String? _token;
   String? _userRole;

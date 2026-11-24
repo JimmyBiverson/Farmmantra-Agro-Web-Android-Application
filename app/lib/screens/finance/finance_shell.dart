@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/refresh/auto_refresh_mixin.dart';
-import '../../providers/auth_provider.dart';
 import '../../providers/payment_provider.dart';
 import '../../providers/notification_provider.dart';
 import '../../services/notification_service.dart';
@@ -30,15 +29,17 @@ class _FinanceShellState extends State<FinanceShell>
   bool _isExiting = false;
   final List<int> _tabHistory = [];
   late final ValueNotifier<int> _tabNotifier;
+  late final NotificationProvider _notifications;
 
   @override
   void initState() {
     super.initState();
     _tabNotifier = ValueNotifier(_currentTab);
-    context.read<NotificationProvider>().addListener(_showIncomingNotification);
+    _notifications = context.read<NotificationProvider>();
+    _notifications.addListener(_showIncomingNotification);
     startAutoRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadInitialData();
+      if (mounted) _loadInitialData();
     });
   }
 
@@ -61,16 +62,15 @@ class _FinanceShellState extends State<FinanceShell>
 
   @override
   void dispose() {
-    context.read<NotificationProvider>().removeListener(
-      _showIncomingNotification,
-    );
+    _notifications.removeListener(_showIncomingNotification);
     _tabNotifier.dispose();
     super.dispose();
   }
 
   void _showIncomingNotification() {
-    final notification = context.read<NotificationProvider>().takeLatestAlert();
-    if (notification == null || !mounted) return;
+    if (!mounted) return;
+    final notification = _notifications.takeLatestAlert();
+    if (notification == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       NotificationService().show(
@@ -214,7 +214,6 @@ class _FinanceShellState extends State<FinanceShell>
     final shouldExit = await confirmExit(context);
     if (!mounted) return;
     if (shouldExit) {
-      await context.read<AuthProvider>().logout();
       await SystemNavigator.pop();
     }
     _isExiting = false;

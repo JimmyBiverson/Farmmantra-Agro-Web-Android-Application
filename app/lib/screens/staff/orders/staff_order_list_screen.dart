@@ -14,8 +14,13 @@ import '../../../widgets/common/loading_view.dart';
 
 class StaffOrderListScreen extends StatefulWidget {
   final OrderStatus? initialFilter;
+  final bool readyToDispatchOnly;
 
-  const StaffOrderListScreen({super.key, this.initialFilter});
+  const StaffOrderListScreen({
+    super.key,
+    this.initialFilter,
+    this.readyToDispatchOnly = false,
+  });
 
   @override
   State<StaffOrderListScreen> createState() => _StaffOrderListScreenState();
@@ -38,7 +43,7 @@ class _StaffOrderListScreenState extends State<StaffOrderListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Orders'),
+        title: Text(widget.readyToDispatchOnly ? 'Dispatch queue' : 'Orders'),
         actions: [
           Consumer<OrderProvider>(
             builder: (context, provider, _) {
@@ -71,15 +76,19 @@ class _StaffOrderListScreenState extends State<StaffOrderListScreen> {
             );
           }
 
-          final filteredOrders = _selectedFilter == null
+          final filteredOrders = widget.readyToDispatchOnly
+              ? provider.orders.where((order) => order.canBeDispatched).toList()
+              : _selectedFilter == null
               ? provider.orders
               : provider.orders
                     .where((o) => o.statusEnum == _selectedFilter)
                     .toList();
 
           if (filteredOrders.isEmpty) {
-            return const EmptyView(
-              message: 'No orders found',
+            return EmptyView(
+              message: widget.readyToDispatchOnly
+                  ? 'No orders are ready to dispatch'
+                  : 'No orders found',
               icon: Icons.shopping_cart_outlined,
             );
           }
@@ -88,8 +97,10 @@ class _StaffOrderListScreenState extends State<StaffOrderListScreen> {
             onRefresh: () => provider.loadOrders(),
             child: Column(
               children: [
-                _buildFilterChips(),
-                _buildSummaryCards(provider),
+                if (!widget.readyToDispatchOnly) ...[
+                  _buildFilterChips(),
+                  _buildSummaryCards(provider),
+                ],
                 Expanded(
                   child: ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -234,8 +245,9 @@ class _StaffOrderListScreenState extends State<StaffOrderListScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
                 children: [
                   _buildInfoChip(
                     Icons.calendar_today,
@@ -305,11 +317,13 @@ class _StaffOrderListScreenState extends State<StaffOrderListScreen> {
       children: [
         Icon(icon, size: 14, color: AppColors.textSecondary),
         const SizedBox(width: 4),
-        Text(
-          label,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+        Flexible(
+          child: Text(
+            label,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+          ),
         ),
       ],
     );

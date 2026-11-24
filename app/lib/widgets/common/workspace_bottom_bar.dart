@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 class WorkspaceRouteObserver extends NavigatorObserver {
@@ -88,6 +89,7 @@ class WorkspaceBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     const green = Color(0xff2b805e);
     final colors = Theme.of(context).colorScheme;
+    final labelHeight = MediaQuery.textScalerOf(context).scale(10) * 1.15;
     final raisedIndex = items.length ~/ 2;
     final order = List<int>.generate(items.length, (index) => index);
     final homeIndex = items.indexWhere(
@@ -106,7 +108,7 @@ class WorkspaceBottomBar extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
           child: SizedBox(
-            height: 72,
+            height: 62 + labelHeight,
             child: Stack(
               children: [
                 Positioned.fill(
@@ -127,7 +129,10 @@ class WorkspaceBottomBar extends StatelessWidget {
                             raised: i == raisedIndex,
                             selected: order[i] == currentIndex,
                             green: green,
-                            onTap: () => onTap(order[i]),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              onTap(order[i]);
+                            },
                           ),
                         ),
                     ],
@@ -212,7 +217,29 @@ class _WorkspaceDestination extends StatelessWidget {
                     )
                   else
                     icon,
-                  const SizedBox(height: 5),
+                  if (item.label != null) ...[
+                    const SizedBox(height: 2),
+                    ExcludeSemantics(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Text(
+                          item.label == 'Dashboard' ? 'Home' : item.label!,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            height: 1.15,
+                            fontSize: 10,
+                            color: selected ? green : colors.onSurfaceVariant,
+                            fontWeight: selected
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 3),
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
                     width: 5,

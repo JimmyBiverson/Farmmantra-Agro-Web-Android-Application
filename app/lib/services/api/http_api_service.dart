@@ -331,6 +331,26 @@ class HttpApiService implements ApiService {
     }
   }
 
+  @override
+  Future<void> removeDeviceToken(String token) async {
+    final response = await _client.delete(
+      Uri.parse('${ApiEndpoints.baseUrl}/device-token'),
+      headers: _headers,
+      body: jsonEncode({'fcm_token': token}),
+    );
+    _handleResponse(response);
+  }
+
+  @override
+  Future<void> acknowledgeNotificationReminders([
+    String? notificationId,
+  ]) async {
+    await _post(
+      '/notifications/seen',
+      body: {'notification_id': ?notificationId},
+    );
+  }
+
   /// Normalize user data from Laravel format to Flutter model format
   Map<String, dynamic> _normalizeUser(Map<String, dynamic> user) {
     return {
@@ -995,7 +1015,7 @@ class HttpApiService implements ApiService {
 
   @override
   Future<List<Customer>> getCustomers() async {
-    final response = await _get('/franchise/customers');
+    final response = await _get(_customerEndpoint);
     final list = _extractList(response);
     return list
         .map(
@@ -1035,7 +1055,7 @@ class HttpApiService implements ApiService {
 
   @override
   Future<Customer> createCustomer(Map<String, dynamic> customerData) async {
-    final response = await _post('/franchise/customers', body: customerData);
+    final response = await _post(_customerEndpoint, body: customerData);
     final c = _extractOne(response);
     return Customer.fromJson({
       'id': c['id']?.toString() ?? '',
@@ -1049,6 +1069,10 @@ class HttpApiService implements ApiService {
       'district_name': c['district'] is Map ? c['district']['name'] : null,
     });
   }
+
+  String get _customerEndpoint => _userRole == 'officeSales'
+      ? '/operations/office-customers'
+      : '/franchise/customers';
 
   // ══════════════════════════════════════════════════════════════
   // PAYMENTS
@@ -1516,7 +1540,11 @@ class HttpApiService implements ApiService {
 
   @override
   Future<List<Map<String, dynamic>>> getDistricts() async {
-    final response = await _get('/franchise/districts');
+    final response = await _get(
+      _userRole == 'officeSales'
+          ? '/operations/office-districts'
+          : '/franchise/districts',
+    );
     return _extractList(
       response,
     ).whereType<Map>().map((d) => Map<String, dynamic>.from(d)).toList();

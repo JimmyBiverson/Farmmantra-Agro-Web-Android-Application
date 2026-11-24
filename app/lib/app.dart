@@ -134,12 +134,17 @@ class _FarmmantraAppState extends State<FarmmantraApp>
         ShellRoute(
           navigatorKey: NotificationService.navigatorKey,
           observers: [_pages],
-          builder: (context, state, child) => WorkspaceFrame(
-            observer: _pages,
-            home: _home(auth),
-            location: state.uri.path,
-            child: child,
-          ),
+          builder: (context, state, child) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              NotificationService().openPendingNotification();
+            });
+            return WorkspaceFrame(
+              observer: _pages,
+              home: _home(auth),
+              location: state.uri.path,
+              child: child,
+            );
+          },
           routes: [
             GoRoute(
               path: '/operations/dashboard',

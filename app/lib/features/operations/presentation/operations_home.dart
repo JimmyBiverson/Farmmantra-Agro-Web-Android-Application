@@ -3,21 +3,33 @@ import 'outlet_work.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/notification_provider.dart';
+import '../../../services/notification_service.dart';
 import '../../../core/enums/user_role.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../screens/admin/admin_workspace.dart';
+import '../../../screens/admin/admin_dashboard.dart';
 import '../../../screens/sales_head/sales_head_workspace.dart';
 import '../../../screens/agronomist/agronomist_workspace.dart';
 import '../../../screens/warehouse/warehouse_workspace.dart';
+import '../../../screens/warehouse/warehouse_dashboard.dart';
+import '../../../screens/staff/inventory/staff_inventory_screen.dart';
+import '../../../screens/staff/orders/staff_order_list_screen.dart';
 import '../../../screens/franchise/franchise_workspace.dart';
 import '../../../screens/finance/finance_workspace.dart';
 import '../../../screens/shared/profile/profile_screen.dart';
 import '../../../screens/shared/notifications/notification_screen.dart';
 import '../../../widgets/common/workspace_bottom_bar.dart';
+import '../../../widgets/common/dashboard_ui.dart';
 import '../data/operations_api.dart';
 import 'role_workspace.dart';
 import 'workspace_ui.dart';
 import 'knowledge_screen.dart';
+import 'operations_dashboards.dart';
+import 'field_reports_screen.dart';
+import 'reviews_targets_screen.dart';
+import 'returns_screen.dart';
+import 'requests_screen.dart';
 
 RoleWorkspace workspaceFor(UserRole? role) => switch (role) {
   UserRole.operationsManager =>
@@ -93,36 +105,115 @@ class OperationsShell extends StatefulWidget {
 
 class _OperationsShellState extends State<OperationsShell> {
   int index = 0;
+  Timer? _notificationTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<NotificationProvider?>()?.loadNotifications();
+    });
+    _notificationTimer = Timer.periodic(const Duration(seconds: 20), (_) async {
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final provider = context.read<NotificationProvider?>();
+      if (provider == null) return;
+      await provider.loadNotifications(silent: true);
+      final alert = provider.takeLatestAlert();
+      if (!mounted || alert == null) return;
+      NotificationService().show(
+        context: context,
+        title: alert.title,
+        message: alert.message,
+        onTap: () => _showTab(3),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _notificationTimer?.cancel();
+    super.dispose();
+  }
+
+  void _showTab(int tab) => setState(() => index = tab);
+
   @override
   Widget build(BuildContext context) {
     final role = context.watch<AuthProvider>().userRole;
+    final warehouse = role == UserRole.warehouse;
+    final admin = role == UserRole.systemAdministrator;
+    final unread = context.watch<NotificationProvider?>()?.unreadCount ?? 0;
+    final hasOwnBar =
+        index == 3 ||
+        (warehouse && (index == 1 || index == 2)) ||
+        (admin && index == 2);
     return Scaffold(
       backgroundColor: workspaceBackground,
-      appBar: index == 3
+      appBar: hasOwnBar
           ? null
           : AppBar(
-              backgroundColor: workspaceBackground,
-              foregroundColor: workspaceGreen,
-              titleTextStyle: const TextStyle(
-                color: workspaceGreen,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-              ),
-              centerTitle: false,
-              title: Text(
-                index == 0
-                    ? 'Farmmantra'
-                    : index == 1
-                    ? 'My work'
-                    : index == 2
-                    ? 'Knowledge'
-                    : 'My profile',
-              ),
+              title: Text(switch (index) {
+                1 => admin ? 'Reviews' : 'My work',
+                2 => 'Knowledge',
+                4 => 'My profile',
+                _ => 'Farmmantra',
+              }),
+              actions: [
+                IconButton(
+                  tooltip: 'My workspace',
+                  icon: const Icon(Icons.grid_view_rounded),
+                  onPressed: () =>
+                      openWorkspace(context, const OperationsHubScreen()),
+                ),
+                IconButton(
+                  tooltip: 'Knowledge library',
+                  icon: const Icon(Icons.menu_book_outlined),
+                  onPressed: () =>
+                      openWorkspace(context, const KnowledgeScreen()),
+                ),
+                IconButton(
+                  tooltip: 'Notifications',
+                  icon: Badge(
+                    isLabelVisible: unread > 0,
+                    label: Text(unread > 9 ? '9+' : '$unread'),
+                    child: const Icon(Icons.notifications_outlined),
+                  ),
+                  onPressed: () => _showTab(3),
+                ),
+              ],
             ),
       body: SafeArea(
         child: switch (index) {
+          0 when warehouse => WarehouseDashboard(
+            onInventory: () => _showTab(2),
+          ),
           0 => OperationsHome(key: ValueKey(role)),
+          1 when warehouse => const StaffOrderListScreen(),
+          1 when admin => DashboardScaffold(
+            children: [
+              DashboardLink(
+                icon: Icons.fact_check_outlined,
+                title: 'Order approvals',
+                onTap: () => openWorkspace(context, const OrderReviewsScreen()),
+              ),
+              DashboardLink(
+                icon: Icons.approval_outlined,
+                title: 'Funds & travel approvals',
+                onTap: () => openWorkspace(context, const RequestsScreen()),
+              ),
+              DashboardLink(
+                icon: Icons.assignment_return_outlined,
+                title: 'Goods returns',
+                onTap: () => openWorkspace(context, const ReturnsScreen()),
+              ),
+            ],
+          ),
           1 => const OperationsHubScreen(embedded: true),
+          2 when warehouse => const StaffInventoryScreen(),
+          2 when admin => const ExportReportsScreen(),
           2 => const KnowledgeScreen(embedded: true),
           3 => const NotificationScreen(),
           _ => const ProfileScreen(),
@@ -130,29 +221,47 @@ class _OperationsShellState extends State<OperationsShell> {
       ),
       bottomNavigationBar: WorkspaceBottomBar(
         currentIndex: index,
-        onTap: (v) => setState(() => index = v),
-        items: const [
-          BottomNavigationBarItem(
+        onTap: _showTab,
+        items: [
+          const BottomNavigationBarItem(
             icon: Icon(Icons.home_outlined),
             activeIcon: Icon(Icons.home_rounded),
             label: 'Home',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.grid_view_outlined),
-            activeIcon: Icon(Icons.grid_view_rounded),
-            label: 'My work',
+            icon: Icon(
+              warehouse
+                  ? Icons.assignment_outlined
+                  : admin
+                  ? Icons.fact_check_outlined
+                  : Icons.grid_view_outlined,
+            ),
+            label: warehouse
+                ? 'Orders'
+                : admin
+                ? 'Reviews'
+                : 'My work',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.menu_book_outlined),
-            activeIcon: Icon(Icons.menu_book_rounded),
-            label: 'Learn',
+            icon: Icon(
+              warehouse
+                  ? Icons.inventory_2_outlined
+                  : admin
+                  ? Icons.bar_chart_outlined
+                  : Icons.menu_book_outlined,
+            ),
+            label: warehouse
+                ? 'Inventory'
+                : admin
+                ? 'Reports'
+                : 'Learn',
           ),
-          BottomNavigationBarItem(
+          const BottomNavigationBarItem(
             icon: Icon(Icons.notifications_outlined),
             activeIcon: Icon(Icons.notifications),
             label: 'Alerts',
           ),
-          BottomNavigationBarItem(
+          const BottomNavigationBarItem(
             icon: Icon(Icons.person_outline),
             activeIcon: Icon(Icons.person),
             label: 'Profile',
@@ -176,6 +285,7 @@ class _OperationsHomeState extends State<OperationsHome> {
   String? error;
   bool busy = false;
   Timer? timer;
+  int? queuedCounts;
   @override
   void initState() {
     super.initState();
@@ -192,6 +302,16 @@ class _OperationsHomeState extends State<OperationsHome> {
     if (busy) return;
     busy = true;
     try {
+      final user = context.read<AuthProvider>().user;
+      if (user?.role == UserRole.operationsManager) {
+        try {
+          final pending = await CountOutbox.pendingCount(api, user!.id);
+          if (mounted) setState(() => queuedCounts = pending);
+        } catch (_) {
+          // Local outbox storage can be unavailable while the API still works.
+        }
+      }
+      if (!mounted) return;
       final r = await api.get('operations/dashboard');
       if (mounted) {
         setState(() {
@@ -215,7 +335,33 @@ class _OperationsHomeState extends State<OperationsHome> {
 
   @override
   Widget build(BuildContext context) {
-    final role = context.watch<AuthProvider>().userRole;
+    final user = context.watch<AuthProvider>().user;
+    final role = user?.role;
+    if (role == UserRole.systemAdministrator) {
+      return AdminDashboard(summary: data, onRefresh: load, error: error);
+    }
+    if (role == UserRole.salesHead ||
+        role == UserRole.fieldAgronomist ||
+        role == UserRole.operationsManager ||
+        role == UserRole.officeSales) {
+      return RoleOperationsDashboard(
+        role: role!,
+        name: user?.name,
+        summary: data,
+        error: error,
+        queuedCounts: queuedCounts,
+        onRefresh: load,
+        onSync: () async {
+          if (user == null) return;
+          try {
+            await CountOutbox.flush(api, user.id);
+          } catch (error) {
+            if (context.mounted) showOperationError(context, error);
+          }
+          if (mounted) await load();
+        },
+      );
+    }
     final config = workspaceFor(role);
     final metrics = <String, dynamic>{
       if (data?['payments_month'] != null)
