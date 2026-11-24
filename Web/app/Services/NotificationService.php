@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Events\NewNotification;
 use App\Models\User;
+use App\Notifications\DeliverUserNotification;
 use App\Notifications\GeneralNotification;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class NotificationService
 {
@@ -34,28 +36,32 @@ class NotificationService
             return;
         }
 
-        try {
-            $users = User::whereIn('id', $ids)->get();
-
-            foreach ($users as $user) {
+        $users = User::canReceiveNotifications()->whereIn('id', $ids)->get();
+        foreach ($users as $user) {
+            try {
                 if (! self::wantsNotification($user, $type)) {
                     continue;
                 }
 
-                $user->notify(new GeneralNotification(
+                $notification = new GeneralNotification(
                     title: $title,
                     message: $message,
                     type: $type,
                     referenceType: $referenceType,
                     referenceId: $referenceId,
                     route: $route,
-                ));
+                );
+                $notification->id = (string) Str::uuid();
+                $user->notify($notification);
+                $user->notifications()->whereKey($notification->id)->update([
+                    'remind_after' => now()->addMinutes(10),
+                ]);
 
+                DeliverUserNotification::dispatch($user->id, $notification->id)->afterCommit();
                 broadcast(new NewNotification($user->id, $title, $message, $type, $referenceType, $referenceId, $route));
+            } catch (\Throwable $e) {
+                Log::warning('Could not send notification', ['user_id' => $user->id, 'error' => $e->getMessage()]);
             }
-        } catch (\Throwable $e) {
-            // Never let a notification failure break the primary action.
-            Log::warning('NotificationService failed: '.$e->getMessage());
         }
     }
 
@@ -73,9 +79,9 @@ class NotificationService
         // Map notification types to preference keys.
         $key = match ($type) {
             'order', 'order_approved', 'order_declined', 'delivery' => 'orders',
-            'payment', 'payment_verified', 'payment_accepted', 'payment_rejected' => 'payments',
+            'payment', 'payment_verified', 'payment_accepted', 'payment_rejected', 'payment_due' => 'payments',
             'chat', 'support' => 'chat',
-            'inventory' => 'inventory',
+            'inventory', 'stock_alert' => 'inventory',
             default => null,
         };
 
@@ -86,37 +92,11 @@ class NotificationService
         return (bool) $prefs[$key];
     }
 
-    /**
-     * Real Firebase Cloud Messaging push. Persisted in-app notifications are
-     * created separately via send(); this handles the WhatsApp-style lock
-     * screen / heads-up delivery when FCM credentials are configured.
-     */
-    public static function push(array|int $userIds, string $title, string $message, ?string $route = null): void
+    public static function acknowledge(User $user, ?string $id = null): void
     {
-        try {
-            $ids = is_array($userIds) ? $userIds : [$userIds];
-            $tokens = User::whereIn('id', $ids)
-                ->whereNotNull('fcm_token')
-                ->where('fcm_token', '!=', '')
-                ->pluck('fcm_token', 'id')
-                ->all();
-
-            if (empty($tokens)) {
-                return;
-            }
-
-            $fcm = app(FcmService::class);
-
-            foreach ($tokens as $userId => $token) {
-                $fcm->send($token, $title, $message, [
-                    'route' => $route,
-                    'reference_type' => null,
-                    'reference_id' => null,
-                    'type' => 'general',
-                ]);
-            }
-        } catch (\Throwable $e) {
-            Log::warning('FCM push failed: '.$e->getMessage());
-        }
+        $user->unreadNotifications()
+            ->whereNotNull('remind_after')
+            ->when($id !== null, fn ($query) => $query->whereKey($id))
+            ->update(['remind_after' => null]);
     }
 }

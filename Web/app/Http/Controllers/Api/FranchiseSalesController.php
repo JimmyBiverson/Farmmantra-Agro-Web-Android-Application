@@ -13,7 +13,9 @@ class FranchiseSalesController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_unless($user->franchise_id, 422, 'Assign an outlet before viewing its sales.');
         $query = Sale::where('franchise_id', $user->franchise_id)
+            ->when($user->role?->name === 'Office Sales', fn ($query) => $query->where('created_by', $user->id))
             ->with(['customer', 'items.product'])
             ->latest();
 
@@ -52,7 +54,8 @@ class FranchiseSalesController extends Controller
     {
         $user = request()->user();
 
-        if ($sale->franchise_id !== $user->franchise_id) {
+        if ($sale->franchise_id !== $user->franchise_id ||
+            ($user->role?->name === 'Office Sales' && $sale->created_by !== $user->id)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 

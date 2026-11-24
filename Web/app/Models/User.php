@@ -145,7 +145,20 @@ class User extends Authenticatable
         return $query->whereHas('role', fn ($q) => $q->where('name', 'Warehouse'));
     }
 
-    /** Warehouse handles orders; sales staff monitor them. Both are notified. */
+    public function scopeCanReceiveNotifications($query)
+    {
+        return $query->where('is_active', true)
+            ->where(fn ($users) => $users->whereNull('franchise_id')
+                ->orWhereHas('franchise', fn ($franchise) => $franchise->where('is_active', true)));
+    }
+
+    public function scopeActiveAdministrators($query)
+    {
+        return $query->where('is_active', true)
+            ->whereHas('role', fn ($q) => $q->where('name', 'System Administrator'));
+    }
+
+    /** Warehouse handles orders. Sales staff and administrators monitor them. */
     public function scopeOrderWatchers($query)
     {
         return $query->where('is_active', true)

@@ -18,6 +18,7 @@ class CustomerController extends Controller
     public function index(Request $request): JsonResponse
     {
         $franchise = $request->user()->franchise;
+        abort_unless($franchise, 422, 'Assign an outlet before viewing its customers.');
         $query = Customer::visibleToFranchise($franchise)->active()->with('district:id,name,region_id');
 
         if ($request->filled('search')) {
@@ -38,6 +39,7 @@ class CustomerController extends Controller
     public function store(Request $request): JsonResponse
     {
         $franchise = $request->user()->franchise;
+        abort_unless($franchise, 422, 'Assign an outlet before registering customers.');
         $allowedDistricts = $franchise?->region_id
             ? District::where('region_id', $franchise->region_id)->pluck('id')->all()
             : null;
@@ -91,6 +93,7 @@ class CustomerController extends Controller
     public function districts(Request $request): JsonResponse
     {
         $franchise = $request->user()->franchise;
+        abort_unless($franchise, 422, 'Assign an outlet before viewing its districts.');
         $query = District::where('is_active', true)->orderBy('name');
         if ($franchise?->region_id) {
             $query->where('region_id', $franchise->region_id);

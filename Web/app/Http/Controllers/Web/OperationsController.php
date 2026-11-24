@@ -37,6 +37,10 @@ class OperationsController extends Controller
             $query->dispatchOverdue();
         }
 
+        if ($request->boolean('ready')) {
+            $query->readyToDispatch();
+        }
+
         $orders = $query->latest()->paginate(20)->withQueryString();
         $franchises = Franchise::orderBy('name')->get(['id', 'name']);
         $overdueCount = Order::dispatchOverdue()->count();

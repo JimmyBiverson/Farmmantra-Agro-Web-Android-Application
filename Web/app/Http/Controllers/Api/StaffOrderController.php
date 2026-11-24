@@ -31,6 +31,18 @@ class StaffOrderController extends Controller
             $query->where('franchise_id', $request->franchise_id);
         }
 
+        if ($request->boolean('overdue')) {
+            $query->dispatchOverdue();
+        }
+        if ($request->boolean('open')) {
+            $query->whereIn('status', ['pending', 'approved', 'adjusted'])
+                ->whereNotIn('delivery_status', ['delivered', 'confirmed']);
+        }
+        if ($request->boolean('in_progress')) {
+            $query->whereIn('status', ['approved', 'adjusted'])
+                ->whereNotIn('delivery_status', ['out_for_delivery', 'delivered', 'confirmed']);
+        }
+
         $orders = $query->latest()->paginate(20);
 
         return response()->json($orders);

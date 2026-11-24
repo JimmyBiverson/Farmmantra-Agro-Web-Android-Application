@@ -384,8 +384,9 @@
                         </a>
                         @endif
                         <hr class="my-1.5" style="border-color:var(--border-color)">
-                        <form method="POST" action="{{ route('web.logout') }}">
+                        <form method="POST" action="{{ route('web.logout') }}" data-fm-logout>
                             @csrf
+                            <input type="hidden" name="push_token" data-fm-push-token>
                             <button type="submit" class="flex items-center gap-3 w-full px-4 py-2.5 text-sm text-red-500 transition" onmouseover="this.style.background='rgba(239,68,68,0.06)'" onmouseout="this.style.background=''">
                                 <i class="fas fa-sign-out-alt text-xs w-4 text-center"></i> Logout
                             </button>
@@ -432,29 +433,8 @@
 
 
 
-        // ── Web Audio chime (no external file needed) ──────────────────────
-        function playNotificationChime() {
-            try {
-                var ctx = new (window.AudioContext || window.webkitAudioContext)();
-                var gain = ctx.createGain();
-                gain.connect(ctx.destination);
-                [0, 0.22].forEach(function(delay, idx) {
-                    var osc = ctx.createOscillator();
-                    var g = ctx.createGain();
-                    osc.connect(g); g.connect(ctx.destination);
-                    osc.type = 'sine';
-                    osc.frequency.setValueAtTime(idx === 0 ? 880 : 1108, ctx.currentTime + delay);
-                    g.gain.setValueAtTime(0, ctx.currentTime + delay);
-                    g.gain.linearRampToValueAtTime(0.28, ctx.currentTime + delay + 0.04);
-                    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.55);
-                    osc.start(ctx.currentTime + delay);
-                    osc.stop(ctx.currentTime + delay + 0.6);
-                });
-            } catch(e) { /* Browser blocked audio */ }
-        }
-
         // ── Toast notification system ──────────────────────────────────────
-        function showToast(message, type, title) {
+        function showToast(message, type, title, url) {
             const escape = value => { const element = document.createElement('span'); element.textContent = value ?? ''; return element.innerHTML; };
             message = escape(message); title = escape(title);
             type = type || 'info';
@@ -463,20 +443,27 @@
             var container = document.getElementById('toast-container') || (function() {
                 var c = document.createElement('div');
                 c.id = 'toast-container';
-                c.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:10px;max-width:360px;';
+                c.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:10px;width:min(360px,calc(100vw - 40px));';
+                c.setAttribute('aria-live', 'polite');
                 document.body.appendChild(c);
                 return c;
             })();
 
             var toast = document.createElement('div');
-            toast.style.cssText = 'display:flex;align-items:flex-start;gap:12px;padding:14px 18px;border-radius:16px;color:white;font-size:13.5px;font-weight:500;box-shadow:0 8px 30px rgba(0,0,0,0.35);transform:translateX(120%);opacity:0;transition:all 0.35s cubic-bezier(0.16,1,0.3,1);backdrop-filter:blur(20px);background:rgba(15,23,42,0.97);border:1px solid rgba(255,255,255,0.1);cursor:pointer;min-width:280px;';
+            toast.style.cssText = 'display:flex;align-items:flex-start;gap:12px;padding:14px 18px;border-radius:16px;color:white;font-size:13.5px;font-weight:500;box-shadow:0 8px 30px rgba(0,0,0,0.35);transform:translateX(120%);opacity:0;transition:all 0.35s cubic-bezier(0.16,1,0.3,1);backdrop-filter:blur(20px);background:rgba(15,23,42,0.97);border:1px solid rgba(255,255,255,0.1);overflow-wrap:anywhere;';
             toast.innerHTML = '<div style="background:rgba(255,255,255,0.12);border-radius:10px;padding:8px;flex-shrink:0;"><i class="fas ' + (icons[type] || icons.info) + '" style="color:' + (colors[type] || colors.info) + ';font-size:16px;"></i></div>' +
                 '<div style="flex:1;min-width:0;">' +
                 (title ? '<p style="font-weight:700;font-size:13px;margin:0 0 2px;">' + title + '</p>' : '') +
                 '<p style="margin:0;color:rgba(255,255,255,0.82);font-size:12.5px;line-height:1.4;">' + message + '</p></div>' +
-                '<button onclick="this.parentElement.remove()" style="background:none;border:none;color:rgba(255,255,255,0.45);cursor:pointer;padding:0;flex-shrink:0;font-size:14px;">✕</button>';
-
-            toast.addEventListener('click', function() { toast.remove(); });
+                '<button type="button" aria-label="Dismiss notification" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;padding:0;flex-shrink:0;font-size:14px;">✕</button>';
+            toast.querySelector('button').addEventListener('click', () => toast.remove());
+            if (url) {
+                const link = document.createElement('a');
+                link.href = url;
+                link.textContent = 'Open notifications';
+                link.style.cssText = 'display:inline-block;margin-top:5px;text-decoration:underline;color:white;';
+                toast.querySelector('p:last-child').after(link);
+            }
             container.appendChild(toast);
             requestAnimationFrame(function() { toast.style.transform = 'translateX(0)'; toast.style.opacity = '1'; });
             setTimeout(function() { toast.style.transform = 'translateX(120%)'; toast.style.opacity = '0'; setTimeout(function() { toast.remove(); }, 400); }, 6000);
@@ -489,31 +476,18 @@
         @endif
 
     </script>
-<script>
-(() => {
-let initialized = false;
-const storageKey = 'fm_notifications_{{ auth()->id() }}';
-let seen;
-try { seen = new Set(JSON.parse(sessionStorage.getItem(storageKey) || '[]')); } catch { seen = new Set(); }
-async function refreshNotifications() {
-  if (document.hidden) return;
-  try {
-    const response = await fetch(@json(route('web.notifications.feed')), {headers:{Accept:'application/json'}});
-    if (!response.ok) return;
-    const data = await response.json();
-    document.getElementById('fm-unread').textContent = data.unread_count;
-    for (const notification of data.notifications) {
-      if (initialized && !seen.has(notification.id) && !notification.read_at) showToast(notification.message, 'info', notification.title);
-      seen.add(notification.id);
-    }
-    sessionStorage.setItem(storageKey, JSON.stringify([...seen].slice(-200)));
-    initialized = true;
-  } catch { /* Keep the current page usable while offline. */ }
-}
-window.addEventListener('farmmantra-notification', refreshNotifications);
-refreshNotifications();
-setInterval(refreshNotifications, 15000);
-})();
+<script type="application/json" id="fm-notification-config">
+{!! \Illuminate\Support\Js::encode([
+    'userId' => auth()->id(),
+    'csrfToken' => csrf_token(),
+    'feed' => route('web.notifications.feed'),
+    'seen' => route('web.notifications.seen'),
+    'pushToken' => route('web.notifications.pushToken'),
+    'worker' => route('web.notifications.worker', [], false),
+    'center' => route('web.notifications'),
+    'toasts' => ($notif['notif_inapp_toasts'] ?? '1') === '1',
+    'web' => config('fcm.web'),
+]) !!}
 </script>
 </body>
 </html>

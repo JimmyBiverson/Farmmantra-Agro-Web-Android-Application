@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -53,33 +56,20 @@ class FcmService
 
             $message = [
                 'token' => $token,
-                'notification' => [
-                    'title' => mb_substr($title, 0, 120),
-                    'body' => mb_substr($body, 0, 240),
-                    'sound' => 'default',
-                ],
-                'data' => array_merge($data, [
-                    'title' => $title,
-                    'body' => $body,
-                    'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
-                    'channel_id' => config('fcm.android_channel_id'),
-                ]),
+                'data' => array_map(
+                    static fn ($value) => (string) $value,
+                    array_filter([
+                        ...$data,
+                        'title' => mb_substr($title, 0, 100),
+                        'body' => mb_substr($body, 0, 300),
+                    ], static fn ($value) => $value !== null),
+                ),
                 'android' => [
-                    'priority' => 'high',
-                    'notification' => [
-                        'channel_id' => config('fcm.android_channel_id'),
-                        'priority' => 'high',
-                        'sound' => 'default',
-                    ],
+                    'priority' => 'HIGH',
+                    'ttl' => '540s',
                 ],
-                'apns' => [
-                    'headers' => ['apns-priority' => '10'],
-                    'payload' => [
-                        'aps' => [
-                            'sound' => 'default',
-                            'badge' => 1,
-                        ],
-                    ],
+                'webpush' => [
+                    'headers' => ['Urgency' => 'high', 'TTL' => '540'],
                 ],
             ];
 
@@ -89,10 +79,13 @@ class FcmService
                 ->post(sprintf(config('fcm.endpoint'), $this->projectId), ['message' => $message]);
 
             if (! $response->successful()) {
+                if (collect($response->json('error.details', []))->contains('errorCode', 'UNREGISTERED')) {
+                    User::where('fcm_token', $token)->update(['fcm_token' => null]);
+                    DB::table('web_push_tokens')->where('token_hash', hash('sha256', $token))->delete();
+                }
                 Log::warning('FCM push rejected', [
                     'status' => $response->status(),
-                    'body' => $response->body(),
-                    'token_prefix' => substr($token, 0, 10),
+                    'reason' => $response->json('error.status'),
                 ]);
 
                 return false;
@@ -110,6 +103,15 @@ class FcmService
      * Mint a short-lived OAuth2 access token from the service account.
      */
     protected function accessToken(): string
+    {
+        return Cache::remember(
+            'fcm:oauth:'.$this->projectId,
+            now()->addMinutes(50),
+            fn () => $this->exchangeAccessToken(),
+        );
+    }
+
+    protected function exchangeAccessToken(): string
     {
         $now = time();
         $claims = [
@@ -137,7 +139,7 @@ class FcmService
             ]);
 
         if (! $response->successful()) {
-            throw new \RuntimeException('FCM token exchange failed: '.$response->body());
+            throw new \RuntimeException('FCM token exchange failed with HTTP '.$response->status());
         }
 
         return $response->json('access_token');

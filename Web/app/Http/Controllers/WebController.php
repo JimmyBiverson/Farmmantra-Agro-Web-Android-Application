@@ -11,7 +11,9 @@ use App\Models\District;
 use App\Models\Faq;
 use App\Models\Franchise;
 use App\Models\FranchiseInventory;
+use App\Models\GoodsReturn;
 use App\Models\News;
+use App\Models\OperationRequest;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Page;
@@ -89,6 +91,14 @@ class WebController extends Controller
 
     public function logout(Request $request)
     {
+        $token = $request->input('push_token');
+        if ($request->user() && is_string($token) && strlen($token) <= 1024) {
+            DB::table('web_push_tokens')
+                ->where('user_id', $request->user()->id)
+                ->where('token_hash', hash('sha256', $token))
+                ->delete();
+        }
+
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -107,12 +117,34 @@ class WebController extends Controller
         $dashboard = [];
 
         if ($role === 'System Administrator') {
+            $monthStart = $now->copy()->startOfMonth();
+            $monthEnd = $now->copy()->endOfMonth();
+            $paymentDays = PaymentSubmission::where('status', 'accepted')
+                ->whereBetween('accepted_at', [$monthStart, $now])
+                ->selectRaw('DATE(accepted_at) as payment_day, SUM(verified_amount) as amount')
+                ->groupByRaw('DATE(accepted_at)')
+                ->pluck('amount', 'payment_day');
+            $overdue = Order::where('received_at', '<', $now->copy()->subDays(15))
+                ->whereRaw('COALESCE(received_amount, total_amount) > amount_paid');
+            $monthlyRequests = OperationRequest::whereBetween('entry_date', [$monthStart->toDateString(), $monthEnd->toDateString()]);
+            $expenses = (clone $monthlyRequests)->where('type', 'expense')->where('status', 'approved')->sum('amount');
+            $budget = $monthlyRequests->where('type', 'budget')->sum('amount');
             $dashboard['summary'] = [
                 'total_franchises' => Franchise::count(),
                 'active_franchises' => Franchise::where('is_active', true)->count(),
                 'total_users' => User::count(),
                 'pending_orders' => Order::where('status', 'pending')->count(),
                 'pending_payments' => PaymentSubmission::where('status', 'pending')->count(),
+                'payments_today' => $paymentDays->get($now->toDateString(), 0),
+                'payments_month' => $paymentDays->sum(),
+                'overdue_receivables' => $overdue->sum(DB::raw('COALESCE(received_amount, total_amount) - amount_paid')),
+                'pending_invoices' => Order::whereNotNull('closed_at')->whereNull('efris_reference')->count(),
+                'pending_order_reviews' => Order::where('status', 'pending')->where('review_stage', 'admin')->count(),
+                'ready_to_dispatch' => Order::readyToDispatch()->count(),
+                'pending_returns' => GoodsReturn::where('status', 'admin')->count(),
+                'monthly_expenses' => $expenses,
+                'monthly_budget' => $budget,
+                'budget_used_percentage' => $budget > 0 ? round($expenses / $budget * 100, 1) : null,
                 'overdue_dispatch_orders' => Order::dispatchOverdue()->count(),
                 'total_sales_this_month' => Sale::whereMonth('sale_date', $now->month)->whereYear('sale_date', $now->year)->sum('final_amount'),
                 'total_sales_last_month' => Sale::whereMonth('sale_date', $now->copy()->subMonth()->month)->whereYear('sale_date', $now->copy()->subMonth()->year)->sum('final_amount'),
@@ -122,6 +154,8 @@ class WebController extends Controller
                 'total_inventory_value' => WarehouseInventory::join('products', 'products.id', '=', 'warehouse_inventories.product_id')
                     ->sum(DB::raw('warehouse_inventories.quantity * products.standard_price')),
             ];
+            $dashboard['payments_trend'] = collect(range(1, $now->day))
+                ->map(fn (int $day): float => (float) ($paymentDays[$monthStart->copy()->day($day)->toDateString()] ?? 0));
             $dashboard['sales_by_franchise'] = Sale::select('franchise_id', DB::raw('SUM(final_amount) as total_sales'), DB::raw('COUNT(*) as sale_count'))->whereMonth('sale_date', $now->month)->whereYear('sale_date', $now->year)->with('franchise:id,name,code')->groupBy('franchise_id')->orderByDesc('total_sales')->get();
             $dashboard['sales_trend'] = Sale::select(DB::raw('DATE(sale_date) as date'), DB::raw('SUM(final_amount) as total_sales'), DB::raw('COUNT(*) as sale_count'))->where('sale_date', '>=', $now->copy()->subDays(30)->startOfDay())->groupBy(DB::raw('DATE(sale_date)'))->orderBy('date')->get();
             $dashboard['top_products'] = SaleItem::select('product_id', DB::raw('SUM(quantity) as total_qty'), DB::raw('SUM(subtotal) as total_revenue'))->with('product:id,name,sku')->groupBy('product_id')->orderByDesc('total_revenue')->limit(10)->get();
@@ -226,11 +260,13 @@ class WebController extends Controller
         return view('admin.categories', compact('categories'));
     }
 
-    public function adminOrders()
+    public function adminOrders(Request $request)
     {
         $orders = Order::with(['franchise:id,name,code', 'items.product:id,name', 'orderedByUser:id,name'])
+            ->when($request->filled('search'), fn ($query) => $query->where('order_number', $request->string('search')->toString()))
+            ->when($request->filled('status'), fn ($query) => $query->where('status', $request->string('status')->toString()))
             ->latest()
-            ->paginate(20);
+            ->paginate(20)->withQueryString();
         $summary = [
             'total' => Order::count(),
             'pending' => Order::where('status', 'pending')->count(),

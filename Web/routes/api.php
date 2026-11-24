@@ -56,6 +56,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/profile', [AuthController::class, 'updateProfile']);
     Route::post('/profile/avatar', [AuthController::class, 'uploadAvatar']);
     Route::post('/device-token', [AuthController::class, 'updateDeviceToken']);
+    Route::delete('/device-token', [AuthController::class, 'deleteDeviceToken']);
     Route::post('/change-password', [AuthController::class, 'changePassword']);
 
     // ── Terms & conditions (first login + every delivery) ────
@@ -72,6 +73,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/notifications/{id}/read', [NotificationController::class, 'markRead']);
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);
     Route::get('/notifications/unread-count', [NotificationController::class, 'unreadCount']);
+    Route::post('/notifications/seen', [NotificationController::class, 'seen']);
 
     // ── Master Data (all roles) ──────────────────────────────
     Route::get('/categories', [MasterDataController::class, 'categories']);
@@ -225,10 +227,16 @@ Route::middleware('auth:sanctum')->group(function () {
 
 Route::middleware(['auth:sanctum', 'api.role', 'franchise.active'])->prefix('operations')->group(function () {
     Route::get('/stock-checks/{check}/photo', [StockCheckController::class, 'photo'])->whereNumber('check');
+    Route::get('/stock-checks/{check}', [StockCheckController::class, 'show'])->whereNumber('check');
     Route::get('/stock-checks/outlets', [StockCheckController::class, 'outlets']);
     Route::get('/stock-checks/outlets/{franchise}', [StockCheckController::class, 'inventory']);
     Route::post('/stock-checks', [StockCheckController::class, 'store']);
     Route::post('/office-sales', [FranchiseSalesController::class, 'store'])->middleware('api.role:Office Sales');
+    Route::get('/office-sales', [FranchiseSalesController::class, 'index'])->middleware('api.role:Office Sales');
+    Route::get('/office-sales/{sale}', [FranchiseSalesController::class, 'show'])->middleware('api.role:Office Sales');
+    Route::get('/office-customers', [CustomerController::class, 'index'])->middleware('api.role:Office Sales');
+    Route::post('/office-customers', [CustomerController::class, 'store'])->middleware('api.role:Office Sales');
+    Route::get('/office-districts', [CustomerController::class, 'districts'])->middleware('api.role:Office Sales');
     Route::get('/office-stock', [WorkspaceController::class, 'officeStock'])->middleware('api.role:Office Sales');
     Route::post('/invoices/{order}', [WorkspaceController::class, 'invoice']);
     Route::get('/dashboard', [WorkspaceController::class, 'dashboard']);

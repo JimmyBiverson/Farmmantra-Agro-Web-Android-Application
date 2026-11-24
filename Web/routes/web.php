@@ -32,6 +32,18 @@ Route::get('/site-asset/{path}', function (string $path) {
 
 Route::get('/', fn () => redirect()->route('web.dashboard'));
 
+Route::get('/firebase-messaging-worker', function () {
+    $firebase = config('fcm.web.firebase');
+    $headers = ['Content-Type' => 'application/javascript; charset=UTF-8', 'Cache-Control' => 'no-cache'];
+    if (count(array_filter($firebase)) !== count($firebase) || ! config('fcm.web.vapid_key')) {
+        return response('// Browser push is not configured.', headers: $headers);
+    }
+
+    return response()->view('notifications.push-worker', [
+        'firebase' => $firebase,
+    ], headers: $headers);
+})->name('web.notifications.worker');
+
 // Fallback for hosts without a working public/storage symlink. Private uploads
 // deliberately remain behind their existing authenticated/signed endpoints.
 Route::get('/storage/{folder}/{file}', function (string $folder, string $file) {
@@ -235,6 +247,9 @@ Route::middleware(AuthenticateWeb::class)->group(function () {
     Route::get('/dashboard/live', [WebController::class, 'dashboard'])->name('web.dashboard.live');
     Route::get('/notifications', [NotificationCenterController::class, 'index'])->name('web.notifications');
     Route::get('/notifications/feed', [NotificationCenterController::class, 'feed'])->name('web.notifications.feed');
+    Route::post('/notifications/seen', [NotificationCenterController::class, 'seen'])->name('web.notifications.seen');
+    Route::post('/notifications/push-token', [NotificationCenterController::class, 'storePushToken'])->name('web.notifications.pushToken');
+    Route::delete('/notifications/push-token', [NotificationCenterController::class, 'deletePushToken']);
     Route::post('/notifications/read-all', [NotificationCenterController::class, 'readAll'])->name('web.notifications.readAll');
     Route::post('/notifications/{id}/read', [NotificationCenterController::class, 'read'])->name('web.notifications.read');
 });
@@ -275,5 +290,5 @@ Route::middleware([AuthenticateWeb::class, 'api.role', 'franchise.active'])->pre
     Route::post('/targets', [WorkspaceController::class, 'storeTarget']);
     Route::get('/zones', [WorkspaceController::class, 'zones']);
     Route::post('/zones', [WorkspaceController::class, 'storeZone']);
-    Route::get('/export', [ExportController::class, 'download']);
+    Route::get('/export', [ExportController::class, 'download'])->name('web.workspace.export');
 });

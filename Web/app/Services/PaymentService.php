@@ -66,7 +66,7 @@ class PaymentService
 
         ActivityLogger::paymentSubmitted($payment);
 
-        $financeIds = User::whereHas('role', fn ($q) => $q->where('name', 'Finance Department'))->pluck('id')->all();
+        $financeIds = User::whereHas('role', fn ($q) => $q->whereIn('name', ['Finance Department', 'System Administrator']))->pluck('id')->all();
         NotificationService::send(
             $financeIds,
             'New Payment '.$payment->payment_number,
@@ -100,7 +100,7 @@ class PaymentService
         ActivityLogger::paymentVerified($payment, $actor->id);
 
         NotificationService::send(
-            OrderService::franchiseUserIds($payment->franchise_id),
+            [...OrderService::franchiseUserIds($payment->franchise_id), ...User::activeAdministrators()->pluck('id')->all()],
             'Payment Verified — '.$payment->payment_number,
             'Your payment of '.number_format($verifiedAmount, 0).' UGX was verified and is pending final acceptance.',
             'payment_verified',
@@ -172,7 +172,7 @@ class PaymentService
         }
 
         NotificationService::send(
-            OrderService::franchiseUserIds($payment->franchise_id),
+            [...OrderService::franchiseUserIds($payment->franchise_id), ...User::activeAdministrators()->pluck('id')->all()],
             'Payment Accepted — '.$payment->payment_number,
             'Your payment of '.number_format((float) $payment->verified_amount, 0).' UGX was accepted. New balance: '.number_format((float) $payment->franchise->fresh()->account_balance, 0).' UGX.',
             'payment',
@@ -183,7 +183,7 @@ class PaymentService
 
         if ($linkedOrders->isNotEmpty()) {
             NotificationService::send(
-                User::orderWatchers()->pluck('id')->all(),
+                User::orderWatchers()->whereNotIn('id', User::activeAdministrators()->select('id'))->pluck('id')->all(),
                 'Payment Accepted — Ready for Dispatch',
                 'Payment '.$payment->payment_number.' was accepted. Linked orders are ready for dispatch.',
                 'payment_verified',
@@ -212,7 +212,7 @@ class PaymentService
         ActivityLogger::paymentRejected($payment, $actor->id, $reason);
 
         NotificationService::send(
-            OrderService::franchiseUserIds($payment->franchise_id),
+            [...OrderService::franchiseUserIds($payment->franchise_id), ...User::activeAdministrators()->pluck('id')->all()],
             'Payment Rejected — '.$payment->payment_number,
             'Your payment was rejected: '.$reason.'. Please review and re-submit.',
             'payment_rejected',

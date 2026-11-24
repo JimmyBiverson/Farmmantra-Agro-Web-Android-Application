@@ -44,6 +44,7 @@
                 @endforeach
             </select>
             <label class="fm-check" style="font-size:.8rem"><input type="checkbox" name="overdue" value="1" @checked(request('overdue'))> Overdue only</label>
+            <label class="fm-check" style="font-size:.8rem"><input type="checkbox" name="ready" value="1" @checked(request('ready'))> Ready to dispatch</label>
             <button class="fm-btn fm-btn-sm" type="submit"><i class="fas fa-filter"></i> Filter</button>
             <span class="fm-muted" style="margin-left:auto">{{ $orders->total() }} order(s)</span>
         </form>

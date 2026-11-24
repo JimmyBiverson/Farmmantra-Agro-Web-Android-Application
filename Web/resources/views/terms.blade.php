@@ -19,7 +19,7 @@
             <button class="fm-btn" type="submit"><i class="fas fa-check"></i> Accept and continue</button>
         </div>
     </form>
-    <form method="POST" action="{{ route('web.logout') }}" class="mt-2">@csrf<button class="fm-btn fm-btn-ghost fm-btn-sm" type="submit">Log out</button></form>
+    <form method="POST" action="{{ route('web.logout') }}" class="mt-2" data-fm-logout>@csrf<input type="hidden" name="push_token" data-fm-push-token><button class="fm-btn fm-btn-ghost fm-btn-sm" type="submit">Log out</button></form>
     @else
     <p class="fm-muted mt-3"><i class="fas fa-circle-check" style="color:#059669"></i> You accepted these terms on {{ auth()->user()->terms_accepted_at?->format('d M Y H:i') }}.</p>
     @endif

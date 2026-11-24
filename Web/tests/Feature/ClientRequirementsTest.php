@@ -484,11 +484,18 @@ class ClientRequirementsTest extends TestCase
         $this->assertSame(1, Order::dispatchOverdue()->count());
 
         Sanctum::actingAs($this->warehouse);
-        $this->getJson('/api/staff/dashboard')->assertOk()->assertJsonPath('data.summary.overdue_dispatch_orders', 1);
+        $this->getJson('/api/staff/dashboard')->assertOk()->assertJsonPath('data.summary.overdue_dispatch_orders', 1)
+            ->assertJsonPath('data.open_order_counts.total', 1)->assertJsonPath('data.open_order_counts.awaiting_review', 1);
+        $this->getJson('/api/staff/orders?overdue=1')->assertOk()->assertJsonPath('data.0.id', $order->id);
 
         $this->approve($order);
+        $this->getJson('/api/staff/orders?in_progress=1')->assertOk()->assertJsonPath('data.0.id', $order->id);
         $this->dispatch($order);
         $this->assertSame(0, Order::dispatchOverdue()->count());
+        $this->getJson('/api/staff/dashboard')->assertOk()
+            ->assertJsonPath('data.open_order_counts.in_progress', 0)->assertJsonPath('data.open_order_counts.dispatched', 1);
+        $this->getJson('/api/staff/orders?overdue=1')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/staff/orders?open=1&delivery_status=out_for_delivery')->assertOk()->assertJsonPath('data.0.id', $order->id);
     }
 
     // ── Bulk SMS ─────────────────────────────────────────────────────

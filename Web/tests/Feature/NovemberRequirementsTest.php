@@ -15,7 +15,6 @@ use App\Models\StockReceipt;
 use App\Models\User;
 use App\Models\WarehouseInventory;
 use App\Services\LedgerService;
-use App\Services\OrderService;
 use App\Services\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -77,8 +76,16 @@ class NovemberRequirementsTest extends TestCase
         $this->postJson('/api/v1/operations/stock-checks', $entry)->assertOk();
         $this->assertDatabaseCount('stock_checks', 1);
         $this->assertEquals(-1, json_decode(DB::table('stock_checks')->value('lines'), true)[0]['difference']);
+        $check = DB::table('stock_checks')->value('id');
+        $this->getJson('/api/v1/operations/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.outlets_checked', 1)
+            ->assertJsonFragment(['check_id' => $check, 'variances' => 1, 'stock_value' => 8000]);
+        $this->getJson('/api/v1/operations/stock-checks/'.$check)
+            ->assertOk()->assertJsonPath('data.lines.0.remark', 'One damaged pack');
         $this->login('franchise');
         $this->postJson('/api/v1/operations/stock-checks', $entry)->assertForbidden();
+        $this->getJson('/api/v1/operations/stock-checks/'.$check)->assertForbidden();
     }
 
     public function test_office_sales_reduce_only_the_assigned_outlets_inventory(): void
@@ -86,8 +93,18 @@ class NovemberRequirementsTest extends TestCase
         $clerk = User::factory()->create(['role_id' => Role::where('name', 'Office Sales')->value('id'), 'franchise_id' => $this->franchise->id, 'is_active' => true]);
         FranchiseInventory::updateOrCreate(['franchise_id' => $this->franchise->id, 'product_id' => $this->product->id], ['quantity' => 8, 'total_value' => 8000]);
         Sanctum::actingAs($clerk);
-        $this->postJson('/api/v1/operations/office-sales', ['items' => [['product_id' => $this->product->id, 'quantity' => 2]], 'payment_method' => 'cash', 'price_tier' => 'retailer'])->assertCreated();
+        $customer = $this->postJson('/api/v1/operations/office-customers', ['name' => 'Office customer', 'customer_type' => 'retailer'])
+            ->assertCreated()->assertJsonPath('data.franchise_id', $this->franchise->id)->json('data.id');
+        $sale = $this->postJson('/api/v1/operations/office-sales', ['customer_id' => $customer, 'items' => [['product_id' => $this->product->id, 'quantity' => 2]], 'payment_method' => 'cash', 'price_tier' => 'retailer'])
+            ->assertCreated()->json('data.id');
         $this->assertDatabaseHas('franchise_inventories', ['franchise_id' => $this->franchise->id, 'product_id' => $this->product->id, 'quantity' => 6]);
+        $this->getJson('/api/v1/operations/dashboard')->assertOk()
+            ->assertJsonPath('data.office_sales_count_today', 1)->assertJsonPath('data.office_recent_sales.0.id', $sale);
+        $this->getJson('/api/v1/operations/office-sales/'.$sale)->assertOk()->assertJsonPath('data.customer.id', $customer);
+
+        Sanctum::actingAs(User::factory()->create(['role_id' => $clerk->role_id, 'franchise_id' => $this->franchise->id, 'is_active' => true]));
+        $this->getJson('/api/v1/operations/office-sales/'.$sale)->assertForbidden();
+        $this->getJson('/api/v1/operations/office-sales')->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_finance_records_an_issued_invoice_once_for_a_settled_order(): void
@@ -134,6 +151,8 @@ class NovemberRequirementsTest extends TestCase
         $this->postJson("/api/v1/staff/orders/$order->id/approve", ['expected_delivery_date' => now()->addDays(3)->toDateString()])->assertOk();
         $this->assertEquals(90, WarehouseInventory::first()->quantity);
         $this->assertCount(2, $order->fresh()->review_history);
+        $this->getJson('/api/v1/operations/dashboard')->assertOk()
+            ->assertJsonPath('data.stock_out_today', 10)->assertJsonPath('data.ready_to_dispatch', 1);
     }
 
     public function test_funding_is_admin_approved_then_finance_paid_with_owner_scope(): void
@@ -234,7 +253,9 @@ class NovemberRequirementsTest extends TestCase
         $order = $this->place();
         $order->update(['status' => 'delivered', 'received_at' => now()->subDays(16), 'amount_paid' => 2000]);
         $this->login('franchise');
-        $this->getJson('/api/v1/operations/dashboard')->assertOk()->assertJsonPath('data.overdue_orders.0.days', 16)->assertJsonPath('data.overdue_orders.0.amount', 8000);
+        $this->getJson('/api/v1/operations/dashboard')->assertOk()->assertJsonPath('data.overdue_orders.0.days', 16)->assertJsonPath('data.overdue_orders.0.amount', 8000)->assertJsonPath('data.oldest_outstanding_days', 16);
+        $order->update(['received_at' => now()->subDays(8)]);
+        $this->getJson('/api/v1/operations/dashboard')->assertOk()->assertJsonCount(0, 'data.overdue_orders')->assertJsonPath('data.oldest_outstanding_days', 8);
         $this->login('field');
         $this->getJson('/api/v1/operations/dashboard')->assertJsonCount(0, 'data.overdue_orders');
     }
@@ -277,13 +298,15 @@ class NovemberRequirementsTest extends TestCase
         $fund = $this->postJson('/api/v1/operations/requests', ['type' => 'funds', 'title' => 'Operations', 'amount' => 100, 'entry_date' => today()->toDateString(), 'details' => ['notes' => 'Supplies']])->assertCreated()->json('data.id');
         $expense = $this->postJson('/api/v1/operations/requests', ['type' => 'expense', 'title' => 'Expense', 'amount' => 50, 'entry_date' => today()->toDateString(), 'details' => ['notes' => 'Receipt']])->assertCreated()->json('data.id');
         $this->login('finance');
-        $this->getJson('/api/v1/operations/dashboard')->assertJsonPath('data.pending_requests', 1);
+        $this->getJson('/api/v1/operations/dashboard')->assertJsonPath('data.pending_requests', 1)
+            ->assertJsonPath('data.pending_expenses', 1)->assertJsonPath('data.approved_funds', 0);
         $this->postJson("/api/v1/operations/requests/$expense/review", ['action' => 'approve', 'notes' => 'Checked'])->assertOk();
         $this->getJson('/api/v1/operations/dashboard')->assertJsonPath('data.pending_requests', 0);
         $this->login('admin');
         $this->postJson("/api/v1/operations/requests/$fund/review", ['action' => 'approve', 'notes' => 'Approved'])->assertOk();
         $this->login('finance');
-        $this->getJson('/api/v1/operations/dashboard')->assertJsonPath('data.pending_requests', 1);
+        $this->getJson('/api/v1/operations/dashboard')->assertJsonPath('data.pending_requests', 1)
+            ->assertJsonPath('data.pending_expenses', 0)->assertJsonPath('data.approved_funds', 1);
         $this->postJson("/api/v1/operations/requests/$fund/review", ['action' => 'pay', 'notes' => 'Transferred', 'reference' => 'BANK-AUDIT'])->assertOk();
         $this->getJson('/api/v1/operations/dashboard')->assertJsonPath('data.pending_requests', 0);
     }
@@ -297,24 +320,43 @@ class NovemberRequirementsTest extends TestCase
         }
     }
 
-    public function test_admin_and_franchise_receive_dispatch_and_arrival_notifications(): void
+    public function test_order_moves_from_placement_to_signed_delivery_and_notifies_admin_and_franchise(): void
     {
         $order = $this->place();
         foreach (['sales', 'admin'] as $role) {
             $this->login($role);
             $this->postJson("/api/v1/operations/orders/$order->id/review", ['approve' => true, 'notes' => 'Reviewed'])->assertOk();
         }
-        OrderService::approve($order->fresh(), $this->actors['warehouse'], today()->addDay()->toDateString());
+        $this->login('warehouse');
+        $this->postJson("/api/v1/staff/orders/$order->id/approve", ['expected_delivery_date' => today()->addDay()->toDateString()])->assertOk();
         $this->product->update(['batch_number' => 'LOT-A', 'expires_at' => '2029-04-01']);
-        OrderService::dispatch($order->fresh(), $this->actors['warehouse'], 'truck', 'Driver delivery');
+        $this->postJson("/api/v1/staff/orders/$order->id/dispatch", ['dispatch_means' => 'truck', 'dispatch_remarks' => 'Driver delivery'])->assertOk();
         $this->product->update(['batch_number' => 'LOT-B']);
         $this->assertSame('LOT-A', $order->items()->first()->dispatch_lot['batch']);
-        OrderService::markDelivered($order->fresh(), $this->actors['warehouse']);
+        $this->postJson("/api/v1/staff/orders/$order->id/mark-delivered")->assertOk();
         foreach (['admin', 'franchise'] as $role) {
             $titles = $this->actors[$role]->notifications()->get()->pluck('data.title');
             $this->assertContains('Dispatched — '.$order->order_number, $titles);
             $this->assertContains('Delivered — '.$order->order_number, $titles);
+            $this->assertSame(1, $titles->filter(fn ($title) => $title === 'Delivered — '.$order->order_number)->count());
         }
+
+        $this->login('franchise');
+        $receipt = StockReceipt::where('order_id', $order->id)->sole();
+        $this->postJson("/api/v1/franchise/stock-receipts/$receipt->id/confirm", [
+            'accept_terms' => true,
+            'items' => [['stock_receipt_item_id' => $receipt->items()->sole()->id, 'received_quantity' => 10]],
+        ])->assertOk();
+        $this->assertSame('confirmed', $order->fresh()->delivery_status);
+        $this->assertNotNull($order->fresh()->delivery_signature);
+        $this->assertDatabaseHas('franchise_inventories', [
+            'franchise_id' => $this->franchise->id, 'product_id' => $this->product->id, 'quantity' => 10,
+        ]);
+
+        $titles = $this->actors['admin']->notifications()->get()->pluck('data.title');
+        $this->assertContains('New Order '.$order->order_number, $titles);
+        $this->assertContains('Warehouse approved — '.$order->order_number, $titles);
+        $this->assertContains('Delivery Accepted — '.$order->order_number, $titles);
     }
 
     public function test_linked_payments_close_the_selected_received_order_instead_of_an_older_order(): void

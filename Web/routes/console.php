@@ -9,3 +9,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('farmmantra:operational-alerts')->dailyAt('08:00')->timezone('Africa/Kampala')->withoutOverlapping();
+Schedule::command('farmmantra:notification-reminders')->everyMinute()->withoutOverlapping(5);

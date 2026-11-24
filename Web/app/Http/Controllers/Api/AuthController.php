@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -18,6 +19,7 @@ class AuthController extends Controller
         $request->validate([
             'email' => 'required|email',
             'password' => 'required|string',
+            'fcm_token' => 'nullable|string|max:500',
         ]);
 
         $user = User::where('email', $request->email)->first();
@@ -37,7 +39,7 @@ class AuthController extends Controller
         }
 
         if ($request->filled('fcm_token')) {
-            $user->update(['fcm_token' => $request->fcm_token]);
+            $this->registerDeviceToken($user, $request->string('fcm_token')->toString());
         }
 
         $user->update(['last_login_at' => now()]);
@@ -54,6 +56,10 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
+        $request->validate(['fcm_token' => 'nullable|string|max:500']);
+        if ($request->filled('fcm_token')) {
+            $this->clearDeviceToken($request->user(), $request->string('fcm_token')->toString());
+        }
         $request->user()->currentAccessToken()->delete();
 
         return response()->json(['message' => 'Logged out successfully.']);
@@ -114,11 +120,32 @@ class AuthController extends Controller
 
     public function updateDeviceToken(Request $request): JsonResponse
     {
-        $request->validate(['fcm_token' => 'required|string']);
+        $request->validate(['fcm_token' => 'required|string|max:500']);
 
-        $request->user()->update(['fcm_token' => $request->fcm_token]);
+        $this->registerDeviceToken($request->user(), $request->string('fcm_token')->toString());
 
         return response()->json(['message' => 'Device token updated.']);
+    }
+
+    public function deleteDeviceToken(Request $request): JsonResponse
+    {
+        $request->validate(['fcm_token' => 'required|string|max:500']);
+        $this->clearDeviceToken($request->user(), $request->string('fcm_token')->toString());
+
+        return response()->json(['message' => 'Device token removed.']);
+    }
+
+    private function registerDeviceToken(User $user, string $token): void
+    {
+        DB::transaction(function () use ($user, $token) {
+            User::whereKeyNot($user->id)->where('fcm_token', $token)->update(['fcm_token' => null]);
+            $user->update(['fcm_token' => $token]);
+        });
+    }
+
+    private function clearDeviceToken(User $user, string $token): void
+    {
+        User::whereKey($user->id)->where('fcm_token', $token)->update(['fcm_token' => null]);
     }
 
     public function changePassword(Request $request): JsonResponse

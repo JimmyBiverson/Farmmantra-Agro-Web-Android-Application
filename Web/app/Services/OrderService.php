@@ -218,7 +218,12 @@ class OrderService
             $order->id,
             'franchise/orders/detail',
         );
-        NotificationService::push($franchiseUsers, 'Order Approved', 'Your order '.$order->order_number.' is approved.', 'franchise/orders/detail');
+        NotificationService::send(
+            User::activeAdministrators()->whereKeyNot($actor->id)->pluck('id')->all(),
+            'Warehouse approved — '.$order->order_number,
+            'Expected delivery: '.$expectedDeliveryDate,
+            'order_approved', Order::class, $order->id, 'staff/orders/detail',
+        );
 
         event(new OrderStatusChanged($order, 'approved', 'pending'));
 
@@ -252,6 +257,12 @@ class OrderService
             Order::class,
             $order->id,
             'franchise/orders/detail',
+        );
+        NotificationService::send(
+            User::activeAdministrators()->whereKeyNot($actor->id)->pluck('id')->all(),
+            'Order declined — '.$order->order_number,
+            'Reason: '.$reason,
+            'order_declined', Order::class, $order->id, 'staff/orders/detail',
         );
 
         event(new OrderStatusChanged($order, 'declined', 'pending'));
@@ -355,8 +366,6 @@ class OrderService
             $order->id,
             'franchise/orders/detail',
         );
-        NotificationService::push($franchiseUsers, 'Order Delivered', 'Your order '.$order->order_number.' has arrived. Please accept it.', 'franchise/orders/detail');
-
         NotificationService::send(
             User::where('is_active', true)->whereHas('role', fn ($q) => $q->where('name', 'System Administrator'))->pluck('id')->all(),
             'Delivered — '.$order->order_number,

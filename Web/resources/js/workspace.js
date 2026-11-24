@@ -63,17 +63,20 @@ export function initializeWorkspace() {
         Object.entries(charts).forEach(([id, config]) => {
             const canvas = dashboard.querySelector(`#${id}`);
             if (!canvas) return;
+            Chart.getChart(canvas)?.destroy();
             const line = config.type === 'line';
+            const dark = document.documentElement.classList.contains('dark');
+            const chartText = dark ? '#b5c9bf' : '#4b6257';
             new Chart(canvas, {
                 type: config.type,
                 data: {labels:config.labels,datasets:[{label:line?'Sales (UGX)':'Total',data:config.values,borderColor:line?'#4e8457':undefined,backgroundColor:line?'rgba(117,161,88,.1)':palette,borderWidth:line?2:0,fill:line,tension:.3,pointRadius:2,hoverOffset:4}]},
-                options:{responsive:true,maintainAspectRatio:false,animation:{duration:250},...(line?{}:{cutout:'67%'}),plugins:{legend:{display:!line,position:'bottom',labels:{color:'#849187',boxWidth:9,padding:15}}},...(line?{scales:{x:{grid:{display:false},ticks:{maxTicksLimit:6,color:'#849187',font:{size:10}}},y:{beginAtZero:true,grid:{color:'rgba(128,150,128,.1)'},ticks:{color:'#849187',font:{size:10},callback:value=>new Intl.NumberFormat('en',{notation:'compact'}).format(value)}}}}:{})}
+                options:{responsive:true,maintainAspectRatio:false,animation:{duration:250},...(line?{}:{cutout:'67%'}),plugins:{legend:{display:!line,position:'bottom',labels:{color:chartText,boxWidth:9,padding:15}}},...(line?{scales:{x:{grid:{display:false},ticks:{maxTicksLimit:6,color:chartText,font:{size:10}}},y:{beginAtZero:true,grid:{color:'rgba(128,150,128,.1)'},ticks:{color:chartText,font:{size:10},callback:value=>new Intl.NumberFormat('en',{notation:'compact'}).format(value)}}}}:{})}
             });
         });
     }
     let busy = false;
     async function refreshDashboard() {
-        if (busy || document.hidden || currentDialog || dashboard.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')) return;
+        if (busy || document.hidden || currentDialog || dashboard.contains(document.activeElement)) return;
         busy = true;
         const status = document.getElementById('fm-live-status');
         try {
@@ -92,6 +95,7 @@ export function initializeWorkspace() {
         } finally { busy = false; }
     }
     renderCharts();
+    new MutationObserver(renderCharts).observe(document.documentElement, {attributes:true,attributeFilter:['class']});
     document.getElementById('fm-refresh-dashboard')?.addEventListener('click',refreshDashboard);
     window.addEventListener('farmmantra-notification',refreshDashboard);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDashboard();});

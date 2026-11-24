@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -43,10 +44,7 @@ class NotificationController extends Controller
 
     public function markRead(Request $request, string $id): JsonResponse
     {
-        DB::table('notifications')
-            ->where('id', $id)
-            ->where('notifiable_id', $request->user()->id)
-            ->update(['read_at' => now()]);
+        $request->user()->notifications()->findOrFail($id)->markAsRead();
 
         return response()->json(['message' => 'Notification marked as read.']);
     }
@@ -73,5 +71,13 @@ class NotificationController extends Controller
             ->count();
 
         return response()->json(['count' => $count]);
+    }
+
+    public function seen(Request $request): JsonResponse
+    {
+        $data = $request->validate(['notification_id' => ['nullable', 'uuid']]);
+        NotificationService::acknowledge($request->user(), $data['notification_id'] ?? null);
+
+        return response()->json(['message' => 'Notification reminders acknowledged.']);
     }
 }

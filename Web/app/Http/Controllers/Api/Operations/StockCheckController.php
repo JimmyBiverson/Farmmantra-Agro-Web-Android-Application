@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Operations;
 use App\Http\Controllers\Controller;
 use App\Models\Franchise;
 use App\Models\FranchiseInventory;
+use App\Models\Product;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,6 +33,28 @@ class StockCheckController extends Controller
         abort_unless($file && Storage::disk('local')->exists($file), 404);
 
         return response()->file(Storage::disk('local')->path($file), ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function show(Request $request, int $check): JsonResponse
+    {
+        $this->authorizeManager($request);
+        $record = DB::table('stock_checks')
+            ->join('franchises', 'franchises.id', '=', 'stock_checks.franchise_id')
+            ->where('stock_checks.id', $check)
+            ->first(['franchises.name', 'stock_checks.counted_at', 'stock_checks.lines']);
+        abort_unless($record, 404);
+        $lines = collect(json_decode($record->lines, true, flags: JSON_THROW_ON_ERROR));
+        $products = Product::whereIn('id', $lines->pluck('product_id'))->get(['id', 'name', 'sku'])->keyBy('id');
+
+        return response()->json(['data' => [
+            'outlet' => $record->name,
+            'counted_at' => $record->counted_at,
+            'lines' => $lines->map(fn ($line) => [
+                ...$line,
+                'product' => $products->get($line['product_id'])?->name,
+                'sku' => $products->get($line['product_id'])?->sku,
+            ])->values(),
+        ]]);
     }
 
     public function inventory(Request $request, Franchise $franchise): JsonResponse

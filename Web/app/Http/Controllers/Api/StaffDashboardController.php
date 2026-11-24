@@ -32,7 +32,22 @@ class StaffDashboardController extends Controller
             })
             ->count();
 
+        $openOrders = Order::whereIn('status', ['pending', 'approved', 'adjusted'])
+            ->whereNotIn('delivery_status', ['delivered', 'confirmed'])
+            ->select(['status', 'delivery_status'])
+            ->selectRaw('COUNT(*) as order_count')
+            ->groupBy('status', 'delivery_status')->get();
+        $openTotal = $openOrders->sum('order_count');
+        $dispatched = $openOrders->where('delivery_status', 'out_for_delivery')->sum('order_count');
+        $awaitingReview = $openOrders->where('status', 'pending')->where('delivery_status', '!=', 'out_for_delivery')->sum('order_count');
+
         $data = [
+            'open_order_counts' => [
+                'total' => $openTotal,
+                'awaiting_review' => $awaitingReview,
+                'in_progress' => $openTotal - $dispatched - $awaitingReview,
+                'dispatched' => $dispatched,
+            ],
             'summary' => [
                 'pending_orders' => Order::where('status', 'pending')->count(),
                 'overdue_dispatch_orders' => Order::dispatchOverdue()->count(),

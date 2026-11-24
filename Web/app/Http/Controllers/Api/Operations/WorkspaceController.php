@@ -9,6 +9,7 @@ use App\Models\District;
 use App\Models\FieldZone;
 use App\Models\Franchise;
 use App\Models\FranchiseInventory;
+use App\Models\GoodsReturn;
 use App\Models\OperationRequest;
 use App\Models\Order;
 use App\Models\PaymentSubmission;
@@ -17,12 +18,14 @@ use App\Models\Region;
 use App\Models\Role;
 use App\Models\Sale;
 use App\Models\SalesTarget;
+use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\ReviewService;
 use App\Services\TargetProgressService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -34,7 +37,8 @@ class WorkspaceController extends Controller
 
         return response()->json(['data' => FranchiseInventory::where('franchise_id', $request->user()->franchise_id)
             ->join('products', 'products.id', '=', 'franchise_inventories.product_id')->where('products.is_active', true)
-            ->where('quantity', '>', 0)->get(['product_id', 'products.name', 'sku', 'quantity', 'farmer_price', 'selling_price'])]);
+            ->when(! $request->boolean('all'), fn ($query) => $query->where('quantity', '>', 0))
+            ->get(['product_id', 'products.name', 'sku', 'quantity', 'reorder_level', 'farmer_price', 'selling_price'])]);
     }
 
     public function invoice(Request $request, Order $order): JsonResponse
@@ -49,15 +53,22 @@ class WorkspaceController extends Controller
     public function dashboard(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if (in_array($actor->role?->name, ['Operations Manager', 'Office Sales'], true)) {
-            return response()->json(['data' => ['greeting' => 'Welcome, '.$actor->name, 'updated_at' => now()->toIso8601String()]]);
+        $greeting = 'Good '.(now()->hour < 12 ? 'morning' : (now()->hour < 17 ? 'afternoon' : 'evening')).', '.$actor->name;
+        $meta = ['greeting' => $greeting, 'updated_at' => now()->toIso8601String()];
+        if ($actor->role?->name === 'Operations Manager') {
+            return response()->json(['data' => [...$meta, ...$this->physicalStockSummary()]]);
+        }
+        if ($actor->role?->name === 'Office Sales') {
+            return response()->json(['data' => [...$meta, ...$this->officeSummary($actor)]]);
         }
         $franchiseId = $actor->isFranchisePartner() ? ($actor->franchise_id ?? -1) : null;
         $orders = Order::query()->when($franchiseId, fn ($q) => $q->where('franchise_id', $franchiseId));
         if ($actor->isAgronomist()) {
             $orders->whereRaw('1=0');
         }
-        $due = (clone $orders)->whereNotNull('received_at')->where('received_at', '<=', now()->subDays(15))->whereRaw('COALESCE(received_amount, total_amount) > amount_paid')->get(['id', 'order_number', 'franchise_id', 'total_amount', 'amount_paid', 'received_amount', 'received_at']);
+        $unpaid = (clone $orders)->whereNotNull('received_at')->whereRaw('COALESCE(received_amount, total_amount) > amount_paid');
+        $due = (clone $unpaid)->where('received_at', '<=', now()->subDays(15))->get(['id', 'order_number', 'franchise_id', 'total_amount', 'amount_paid', 'received_amount', 'received_at']);
+        $oldestOutstanding = $actor->isFranchisePartner() ? (clone $unpaid)->min('received_at') : null;
         $expenses = OperationRequest::where('type', 'expense')->where('status', 'approved')->whereBetween('entry_date', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()]);
         $budget = OperationRequest::where('type', 'budget')->whereBetween('entry_date', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()])->sum('amount');
         if (! $actor->isAdmin() && ! $actor->isFinance()) {
@@ -103,26 +114,97 @@ class WorkspaceController extends Controller
         }
 
         return response()->json(['data' => [
+            ...$meta,
+            ...($actor->isWarehouse() ? $this->warehouseSummary() : []),
             'activity_totals' => $totals,
             'field_progress' => $field,
             'payments_month' => $financial ? (float) (clone $payments)->whereBetween('accepted_at', [now()->startOfMonth(), now()])->sum('verified_amount') : null,
             'payments_today' => $financial ? (float) (clone $payments)->whereDate('accepted_at', today())->sum('verified_amount') : null,
             'overdue_amount' => $financial ? $due->where('received_at', '<', now()->subDays(15))->sum(fn ($o) => max(0, ($o->received_amount ?? $o->total_amount) - $o->amount_paid)) : null,
             'pending_invoices' => $pendingInvoices, 'top_customers' => $topCustomers,
-            'greeting' => 'Good '.(now()->hour < 12 ? 'morning' : (now()->hour < 17 ? 'afternoon' : 'evening')).', '.$actor->name,
             'monthly_expenses' => $spent, 'monthly_budget' => $budget, 'budget_used_percentage' => $budget > 0 ? round($spent / $budget * 100, 1) : null,
             'monthly_sales' => $actor->isAgronomist() ? null : (float) (clone $month)->sum('final_amount'),
             'monthly_margin' => $actor->isFranchisePartner() ? round((float) (clone $month)->sum('final_amount') - (float) (clone $month)->sum('total_cost'), 2) : null,
             'ytd_sales' => $actor->isAgronomist() ? null : (float) (clone $sales)->whereYear('sale_date', now()->year)->sum('final_amount'),
             'weekly_sales' => $actor->isAgronomist() ? null : (float) (clone $sales)->whereBetween('sale_date', [now()->startOfWeek(), now()->endOfWeek()])->sum('final_amount'),
             'outstanding' => $actor->isFranchisePartner() ? $actor->franchise?->account_balance : ($actor->isAgronomist() ? null : Franchise::sum('account_balance')),
+            'oldest_outstanding_days' => $oldestOutstanding ? max(0, (int) Carbon::parse($oldestOutstanding)->diffInDays(now())) : null,
             'stock_value' => $actor->isFranchisePartner() ? FranchiseInventory::where('franchise_id', $franchiseId)->sum('total_value') : null,
             'overdue_orders' => $due->map(fn ($order) => ['id' => $order->id, 'number' => $order->order_number, 'amount' => $order->balance_due, 'days' => (int) $order->received_at->diffInDays(now()), 'due_at' => $order->received_at->copy()->addDays(15)->toDateString()]),
             'pending_order_reviews' => ($actor->isAdmin() || $actor->isSalesHead() || $actor->isWarehouse()) ? (clone $orders)->where('review_stage', $pending)->count() : 0,
+            'pending_return_reviews' => ($actor->isAdmin() || $actor->isSalesHead()) ? GoodsReturn::where('status', $pending)->count() : null,
             'pending_requests' => $pendingRequests->count(),
+            'approved_funds' => $actor->isFinance() ? (clone $pendingRequests)->where('type', 'funds')->count() : null,
+            'pending_expenses' => $actor->isFinance() ? (clone $pendingRequests)->where('type', 'expense')->count() : null,
             'achievements' => TargetProgressService::summary($actor),
-            'updated_at' => now()->toIso8601String(),
         ]]);
+    }
+
+    private function physicalStockSummary(): array
+    {
+        $weekStart = today()->startOfWeek(Carbon::SUNDAY);
+        $outlets = Franchise::where('is_active', true)->select(['id', 'name'])
+            ->withSum('inventories as stock_value', 'total_value')->orderBy('name')->get();
+        $checks = DB::table('stock_checks as checks')
+            ->where('checks.counted_at', '>=', $weekStart)
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('stock_checks as newer')
+                ->whereColumn('newer.franchise_id', 'checks.franchise_id')
+                ->where(fn ($newer) => $newer->whereColumn('newer.counted_at', '>', 'checks.counted_at')
+                    ->orWhere(fn ($tie) => $tie->whereColumn('newer.counted_at', 'checks.counted_at')
+                        ->whereColumn('newer.id', '>', 'checks.id'))))
+            ->whereIn('checks.franchise_id', $outlets->modelKeys())
+            ->get(['checks.id', 'checks.franchise_id', 'checks.lines', 'checks.counted_at'])
+            ->keyBy('franchise_id');
+
+        return [
+            'outlets_checked' => $checks->count(),
+            'outlets_total' => $outlets->count(),
+            'stock_check_outlets' => $outlets->map(function (Franchise $outlet) use ($checks) {
+                $check = $checks->get($outlet->id);
+                $variance = $check ? collect(json_decode($check->lines, true, flags: JSON_THROW_ON_ERROR))
+                    ->filter(fn ($line) => ($line['difference'] ?? 0) != 0)->count() : null;
+
+                return ['id' => $outlet->id, 'name' => $outlet->name, 'stock_value' => (float) $outlet->stock_value, 'check_id' => $check?->id, 'variances' => $variance, 'counted_at' => $check?->counted_at];
+            })->values(),
+        ];
+    }
+
+    private function officeSummary(User $actor): array
+    {
+        if (! $actor->franchise_id) {
+            return [];
+        }
+
+        $sales = Sale::where('franchise_id', $actor->franchise_id)->where('created_by', $actor->id);
+        $today = (clone $sales)->whereDate('sale_date', today());
+        $stock = FranchiseInventory::where('franchise_id', $actor->franchise_id)
+            ->whereHas('product', fn ($query) => $query->where('is_active', true));
+        $recent = $sales->latest('id')->limit(4)->get(['id', 'sale_number', 'sale_date', 'final_amount', 'payment_method', 'payment_status']);
+
+        return [
+            'office_sales_today' => (float) (clone $today)->sum('final_amount'),
+            'office_sales_count_today' => $today->count(),
+            'office_stock_skus' => (clone $stock)->where('quantity', '>', 0)->count(),
+            'office_low_stock' => $stock->whereColumn('quantity', '<=', 'reorder_level')->count(),
+            'office_recent_sales' => $recent,
+        ];
+    }
+
+    private function warehouseSummary(): array
+    {
+        $movements = StockMovement::whereDate('created_at', today());
+        $batches = Product::where('is_active', true)->whereNotNull('expires_at')
+            ->whereDate('expires_at', '<=', today()->addDays(90))
+            ->whereHas('warehouseInventory', fn ($inventory) => $inventory->where('quantity', '>', 0))
+            ->orderBy('expires_at')->limit(3)->get(['sku', 'batch_number', 'expires_at']);
+
+        return [
+            'stock_in_today' => (float) (clone $movements)->where('type', 'warehouse_in')->sum('quantity'),
+            'stock_out_today' => abs((float) $movements->where('type', 'warehouse_out')->sum('quantity')),
+            'ready_to_dispatch' => Order::readyToDispatch()->count(),
+            'incoming_returns' => GoodsReturn::where('status', 'warehouse')->count(),
+            'expiring_batches' => $batches->map(fn (Product $product) => ['sku' => $product->sku, 'batch' => $product->batch_number, 'expires_at' => $product->expires_at]),
+        ];
     }
 
     private function fieldProgress(User $actor): array

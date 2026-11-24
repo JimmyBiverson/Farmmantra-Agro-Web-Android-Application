@@ -27,6 +27,9 @@
 <div class="card-full">
     <div class="card-header">
         <h3 class="text-sm font-semibold" style="color:var(--text-primary)">Order List</h3>
+        @if(request()->filled('search') || request()->filled('status'))
+            <a class="fm-button" href="{{ route('web.admin.orders') }}">View all orders</a>
+        @endif
     </div>
     <div class="card-body p-0">
         <div class="overflow-x-auto">

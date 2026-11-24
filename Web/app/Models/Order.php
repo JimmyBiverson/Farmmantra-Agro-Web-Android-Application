@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -102,6 +103,16 @@ class Order extends Model
             ->whereNull('dispatched_at')
             ->whereNotIn('delivery_status', ['out_for_delivery', 'delivered', 'confirmed'])
             ->where('created_at', '<', now()->subDays(self::dispatchTargetDays()));
+    }
+
+    public function scopeReadyToDispatch(Builder $query): Builder
+    {
+        return $query->where('status', 'approved')
+            ->whereNull('dispatched_at')
+            ->whereNotIn('delivery_status', ['out_for_delivery', 'delivered', 'confirmed'])
+            ->where(fn ($order) => $order->where('payment_terms', 'credit')
+                ->orWhereIn('delivery_status', ['payment_verified', 'ready_for_delivery'])
+                ->orWhereHas('acceptedPayments'));
     }
 
     public function getBalanceDueAttribute(): float
