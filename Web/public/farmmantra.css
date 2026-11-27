@@ -216,7 +216,7 @@ html.dark .fm-admin-button-primary { background: #215b36; border-color: #8cdc83;
   position: absolute;
   z-index: -1;
 }
-.fm-admin-ring-spinning::before { animation: fm-admin-budget-spin 18s linear infinite; }
+.fm-admin-ring-spinning::before { animation: fm-admin-budget-spin 18s linear var(--ring-delay, 0ms) infinite; }
 .fm-admin-dashboard[data-ring-paused="true"] .fm-admin-ring-spinning::before { animation-play-state: paused; }
 @keyframes fm-admin-budget-spin { to { transform: rotate(1turn); } }
 .fm-admin-ring-center {
@@ -305,6 +305,12 @@ html.dark .fm-admin-chip[aria-pressed="true"] { background: #79d36f; border-colo
   position: absolute;
 }
 @keyframes fm-admin-critical-pulse { from { opacity: .65; transform: scale(.95); } to { opacity: 0; transform: scale(1.42); } }
+.fm-admin-alert[data-severity="3"][data-unacknowledged="true"] .fm-admin-alert-icon > i { animation: fm-admin-heartbeat 1.47s ease-in-out infinite; }
+@keyframes fm-admin-heartbeat {
+  0%, 20%, 43%, 100% { transform: scale(1); }
+  10% { transform: scale(1.14); }
+  32% { transform: scale(1.08); }
+}
 .fm-admin-alert-detail { display: grid; gap: .1rem; min-width: 0; overflow-wrap: anywhere; }
 .fm-admin-alert-detail strong { font-size: .85rem; font-weight: 750; line-height: 1.25; }
 .fm-admin-alert-detail span { color: var(--admin-muted); font-size: .75rem; }
@@ -353,5 +359,6 @@ html.dark .fm-admin-chip[aria-pressed="true"] { background: #79d36f; border-colo
 }
 @media (prefers-reduced-motion: reduce) {
   .fm-admin-ring-toggle { display: none; }
-  .fm-admin-ring-spinning::before, .fm-admin-alert-icon::after { animation: none; }
+  .fm-admin-ring-spinning::before, .fm-admin-alert-icon::after,
+  .fm-admin-alert[data-severity="3"][data-unacknowledged="true"] .fm-admin-alert-icon > i { animation: none; }
 }

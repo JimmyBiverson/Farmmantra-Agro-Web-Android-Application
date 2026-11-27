@@ -15,6 +15,8 @@ export function initializeAdminDashboard(dashboard) {
     let sort = 'severity';
     let filter = 'all';
     let paused = false;
+    let rotatedFor = 0;
+    let runningSince = performance.now();
     let acknowledged = {};
 
     try {
@@ -173,6 +175,8 @@ export function initializeAdminDashboard(dashboard) {
 
         root.querySelector('[data-admin-sort]').value = sort;
         updateAlerts();
+        const elapsed = rotatedFor + (paused ? 0 : performance.now() - runningSince);
+        root.style.setProperty('--ring-delay', `${-elapsed}ms`);
         updateRing();
         updateLoop();
 
@@ -230,6 +234,9 @@ export function initializeAdminDashboard(dashboard) {
         const button = event.target.closest('button');
         if (!button) return;
         if (button.hasAttribute('data-admin-pause-ring')) {
+            const now = performance.now();
+            if (paused) runningSince = now;
+            else rotatedFor += now - runningSince;
             paused = !paused;
             writePreference(ringKey, String(paused));
             updateRing();
