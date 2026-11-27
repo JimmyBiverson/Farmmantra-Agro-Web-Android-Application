@@ -2,6 +2,8 @@ import '../../features/operations/presentation/operations_home.dart';
 import '../../features/operations/presentation/knowledge_screen.dart';
 import '../../features/operations/presentation/workspace_ui.dart';
 import '../../widgets/common/workspace_bottom_bar.dart';
+import '../../widgets/common/workspace_drawer.dart';
+import 'finance_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
@@ -25,6 +27,7 @@ class FinanceShell extends StatefulWidget {
 
 class _FinanceShellState extends State<FinanceShell>
     with AutoRefreshMixin<FinanceShell> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _currentTab = 0;
   bool _isExiting = false;
   final List<int> _tabHistory = [];
@@ -107,6 +110,33 @@ class _FinanceShellState extends State<FinanceShell>
 
   @override
   Widget build(BuildContext context) {
+    const tabs = [
+      BottomNavigationBarItem(
+        icon: Icon(Icons.dashboard_outlined),
+        activeIcon: Icon(Icons.dashboard),
+        label: 'Home',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.payments_outlined),
+        activeIcon: Icon(Icons.payments),
+        label: 'Payments',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.receipt_long_outlined),
+        activeIcon: Icon(Icons.receipt_long),
+        label: 'History',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.notifications_outlined),
+        activeIcon: Icon(Icons.notifications),
+        label: 'Alerts',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.person_outline),
+        activeIcon: Icon(Icons.person),
+        label: 'Profile',
+      ),
+    ];
     return FinanceTabScope(
       tabNotifier: _tabNotifier,
       onSwitchTab: _switchTab,
@@ -114,6 +144,21 @@ class _FinanceShellState extends State<FinanceShell>
         canPop: false,
         onPopInvokedWithResult: (_, _) => _handleBack(),
         child: Scaffold(
+          key: _scaffoldKey,
+          drawer: WorkspaceDrawer(
+            role: 'Finance',
+            tabs: tabs,
+            activeTab: _currentTab,
+            onTabSelected: _switchTab,
+            shortcuts: [
+              for (final action in financeWorkspace().actions.skip(1))
+                WorkspaceDrawerShortcut(
+                  action.title,
+                  action.icon,
+                  () => openWorkspace(context, action.builder(context)),
+                ),
+            ],
+          ),
           appBar: AppBar(
             title: Text(_getAppBarTitle()),
             actions: [
@@ -171,33 +216,7 @@ class _FinanceShellState extends State<FinanceShell>
           bottomNavigationBar: WorkspaceBottomBar(
             currentIndex: _currentTab,
             onTap: _switchTab,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.dashboard_outlined),
-                activeIcon: Icon(Icons.dashboard),
-                label: 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.payments_outlined),
-                activeIcon: Icon(Icons.payments),
-                label: 'Payments',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.receipt_long_outlined),
-                activeIcon: Icon(Icons.receipt_long),
-                label: 'History',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.notifications_outlined),
-                activeIcon: Icon(Icons.notifications),
-                label: 'Alerts',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.person_outline),
-                activeIcon: Icon(Icons.person),
-                label: 'Profile',
-              ),
-            ],
+            items: tabs,
           ),
         ),
       ),
@@ -205,6 +224,10 @@ class _FinanceShellState extends State<FinanceShell>
   }
 
   Future<void> _handleBack() async {
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
     if (_isExiting) return;
     if (_tabHistory.isNotEmpty) {
       _setTab(_tabHistory.removeLast());

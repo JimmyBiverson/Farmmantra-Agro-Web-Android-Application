@@ -26,6 +26,7 @@ import 'package:farmmantra/services/storage/local_storage_service.dart';
 import 'package:farmmantra/widgets/common/dashboard_donut.dart';
 import 'package:farmmantra/widgets/common/dashboard_ui.dart';
 import 'package:farmmantra/widgets/common/product_catalog_views.dart';
+import 'package:farmmantra/widgets/common/workspace_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -180,6 +181,44 @@ void main() {
     await icons.load();
   });
 
+  testWidgets(
+    'workspace drawer slides from the left and closes via the scrim',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 580));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(title: const Text('Farmmantra')),
+            drawer: WorkspaceDrawer(
+              role: 'Warehouse',
+              tabs: const [
+                BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+              ],
+              activeTab: 0,
+              onTabSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      final panel = find.byType(Drawer);
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(tester.getTopLeft(panel).dx, lessThan(0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(panel).dx, 0);
+
+      await tester.tapAt(const Offset(380, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(tester.getTopLeft(panel).dx, lessThan(0));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+    },
+  );
+
   const roles = [
     (UserRole.franchisePartner, 'own', 'Own Outlet'),
     (UserRole.franchisePartner, 'appointed', 'Appointed Franchise'),
@@ -197,6 +236,11 @@ void main() {
     testWidgets(
       '$title renders its live dashboard at mobile width',
       (tester) => http.runWithClient(() async {
+        tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
         SharedPreferences.setMockInitialValues({});
         FlutterSecureStorage.setMockInitialValues({});
         final api = _RoleApi(role, outlet);
@@ -250,7 +294,7 @@ void main() {
           (widget) => widget is DashboardGreeting && widget.role == title,
         );
         expect(greeting, findsOneWidget);
-        expect(find.byType(DashboardDonut), findsOneWidget);
+        expect(find.byType(DashboardChartPair), findsOneWidget);
         expect(find.byType(AppBar), findsOneWidget);
         final bar = tester.widget<AppBar>(find.byType(AppBar));
         final barTheme = Theme.of(
@@ -270,6 +314,52 @@ void main() {
         expect(tester.takeException(), isNull);
         await _savePreview(tester, preview, outlet ?? role.name);
 
+        final openDrawer = find.byTooltip('Open navigation menu');
+        final drawer = find.byType(WorkspaceDrawer);
+        Finder drawerTile(String label) => find.descendant(
+          of: drawer,
+          matching: find.widgetWithText(ListTile, label),
+        );
+        expect(openDrawer, findsOneWidget);
+        await tester.tap(openDrawer);
+        await tester.pumpAndSettle();
+        expect(drawer, findsOneWidget);
+        expect(tester.widget<WorkspaceDrawer>(drawer).role, title);
+        expect(tester.widget<ListTile>(drawerTile('Home')).selected, isTrue);
+        if (outlet != null) {
+          expect(
+            tester
+                .widget<WorkspaceDrawer>(drawer)
+                .shortcuts
+                .any((shortcut) => shortcut.label == 'Request funds'),
+            outlet == 'own',
+          );
+        }
+        if (role == UserRole.warehouse) {
+          expect(drawerTile('Returns'), findsOneWidget);
+          await _savePreview(tester, preview, 'warehouse-drawer');
+          await tester.tap(drawerTile('Orders'));
+          await tester.pumpAndSettle();
+          expect(drawer, findsNothing);
+          expect(find.byType(StaffOrderListScreen), findsOneWidget);
+          await tester.tap(openDrawer);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<ListTile>(drawerTile('Orders')).selected,
+            isTrue,
+          );
+          await tester.tap(drawerTile('Home'));
+        } else if (role == UserRole.farmmantraStaff) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(
+            find.descendant(of: drawer, matching: find.byType(CloseButton)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(drawer, findsNothing);
+        expect(greeting, findsOneWidget);
+
         if (outlet != null) {
           await tester.tap(find.text('82%'));
           await tester.pumpAndSettle();
@@ -277,7 +367,7 @@ void main() {
           await tester.tap(find.byType(BackButton));
           await tester.pumpAndSettle();
           expect(find.text('UGX 42.8M'), findsOneWidget);
-          await _tapDashboardLink(tester, 'Top 10 customers');
+          await _tapDashboardLink(tester, 'Top customers');
           await tester.pumpAndSettle();
           expect(find.text('1. Greenfield Retailers'), findsOneWidget);
           await tester.tap(find.byType(BackButton));
@@ -361,13 +451,14 @@ void main() {
           expect(find.text('No invoices awaiting a reference'), findsOneWidget);
         }
         if (role == UserRole.systemAdministrator) {
-          await tester.tap(find.text('Open review queue'));
+          await tester.tap(find.byTooltip('Open review queue'));
           await tester.pumpAndSettle();
           expect(find.text('Funds & travel approvals'), findsOneWidget);
         }
         final chart = tester
-            .widgetList<DashboardDonut>(find.byType(DashboardDonut))
-            .firstOrNull;
+            .widgetList<DashboardChartPair>(find.byType(DashboardChartPair))
+            .firstOrNull
+            ?.primary;
         final chartDestination = switch (role) {
           UserRole.salesHead => find.byType(TargetsScreen),
           UserRole.fieldAgronomist => find.text('Verified field activity'),
@@ -378,7 +469,7 @@ void main() {
           _ => null,
         };
         if (chartDestination != null) {
-          await tester.tap(find.text(chart!.actionLabel));
+          await tester.tap(find.byTooltip(chart!.actionLabel));
           await tester.pumpAndSettle();
           expect(chartDestination, findsOneWidget);
           await tester.tap(
@@ -389,12 +480,12 @@ void main() {
           await tester.pumpAndSettle();
         }
         final (action, destination) = switch (role) {
-          UserRole.salesHead => ('Orders to review', OrderReviewsScreen),
+          UserRole.salesHead => ('Order reviews', OrderReviewsScreen),
           UserRole.fieldAgronomist => ('Capture visit', FieldZonesScreen),
-          UserRole.operationsManager => ('Start stock count', OutletWork),
+          UserRole.operationsManager => ('Start count', OutletWork),
           UserRole.officeSales => ('View outlet stock', OutletWork),
           UserRole.farmmantraStaff => ('Franchise stock', StaffInventoryScreen),
-          UserRole.warehouse => ('Pack order', StaffOrderListScreen),
+          UserRole.warehouse => ('Pack orders', StaffOrderListScreen),
           _ => (null, null),
         };
         if (action != null && destination != null) {
@@ -413,7 +504,17 @@ void main() {
 
 Future<void> _tapDashboardLink(WidgetTester tester, String label) async {
   final link = find.text(label);
-  await tester.scrollUntilVisible(link, 160);
+  await tester.scrollUntilVisible(
+    link,
+    160,
+    scrollable: find.descendant(
+      of: find.byType(DashboardScaffold),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    ),
+  );
   await Scrollable.ensureVisible(tester.element(link), alignment: .4);
   await tester.pumpAndSettle();
   expect(link.hitTestable(), findsOneWidget);

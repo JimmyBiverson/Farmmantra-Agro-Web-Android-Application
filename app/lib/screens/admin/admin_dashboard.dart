@@ -108,6 +108,9 @@ class AdminDashboard extends StatelessWidget {
       (total, entry) => total + Formatters.toDouble(summary?[entry.$2]),
     );
     final budgetUsed = summary?['budget_used_percentage'];
+    final budgetShare = budgetUsed == null
+        ? null
+        : Formatters.toDouble(budgetUsed) / 100;
     final invoices = (summary?['pending_invoices'] as List?)
         ?.whereType<Map>()
         .toList();
@@ -115,11 +118,7 @@ class AdminDashboard extends StatelessWidget {
     return DashboardScaffold(
       onRefresh: onRefresh,
       children: [
-        DashboardGreeting(
-          role: 'System Administrator',
-          name: name,
-          subtitle: 'Mobile overview',
-        ),
+        DashboardGreeting(role: 'System Administrator', name: name),
         if (error != null)
           DashboardLink(
             icon: Icons.refresh,
@@ -129,88 +128,103 @@ class AdminDashboard extends StatelessWidget {
           ),
         if (summary == null && error == null)
           const LinearProgressIndicator(semanticsLabel: 'Loading dashboard'),
-        DashboardDonut(
-          title: 'Pending approvals',
-          value: summary == null ? '—' : Formatters.quantity(reviewCount),
-          actionLabel: 'Open review queue',
-          legendBeside: true,
-          onTap: () => _reviewQueue(context),
-          segments: [
-            for (final (label, key, color) in approvals)
-              DashboardSlice(
-                label: label,
-                amount: Formatters.toDouble(summary?[key]),
-                color: color,
-                displayValue: summary?[key]?.toString() ?? '—',
+        DashboardChartPair(
+          primary: DashboardDonut(
+            title: 'Pending approvals',
+            value: summary == null ? '—' : Formatters.quantity(reviewCount),
+            actionLabel: 'Open review queue',
+            onTap: () => _reviewQueue(context),
+            segments: [
+              for (final (label, key, color) in approvals)
+                DashboardSlice(
+                  label: label,
+                  amount: Formatters.toDouble(summary?[key]),
+                  color: color,
+                  displayValue: summary?[key]?.toString() ?? '—',
+                ),
+            ],
+          ),
+          secondary: DashboardDonut(
+            title: 'Budget used',
+            value: budgetUsed == null
+                ? '—'
+                : '${Formatters.quantity(budgetUsed)}%',
+            actionLabel: 'View budget',
+            onTap: () => openWorkspace(
+              context,
+              const RequestsScreen(initialType: 'budget'),
+            ),
+            segments: dashboardRatioSlices(
+              budgetShare,
+              filled: 'Used',
+              remaining: 'Remaining',
+            ),
+          ),
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            for (final (label, field, icon) in const [
+              (
+                'Payments today',
+                'payments_today',
+                Icons.account_balance_wallet_outlined,
+              ),
+              (
+                'Payments this month',
+                'payments_month',
+                Icons.payments_outlined,
+              ),
+            ])
+              Expanded(
+                child: DashboardPanel(
+                  color: dashboardLime,
+                  onTap: () => _openAdmin(context, '/admin/payments'),
+                  child: DashboardMetric(label, _money(field), icon: icon),
+                ),
               ),
           ],
         ),
-        DashboardPanel(
-          onTap: () => _openAdmin(context, '/admin/payments'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const DashboardHeading('Franchise payments'),
-              const SizedBox(height: 10),
-              Row(
-                spacing: 12,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: DashboardMetric('Today', _money('payments_today')),
-                  ),
-                  Expanded(
-                    child: DashboardMetric(
-                      'This month',
-                      _money('payments_month'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        DashboardPanel(
-          onTap: () => openWorkspace(
-            context,
-            const RequestsScreen(initialType: 'budget'),
-          ),
-          child: Row(
-            spacing: 14,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: DashboardProgress(
-                  'Budget vs actual',
-                  budgetUsed == null
-                      ? null
-                      : Formatters.toNum(budgetUsed).toDouble() / 100,
+        Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DashboardPanel(
+                onTap: () => openWorkspace(
+                  context,
+                  const RequestsScreen(initialType: 'expense'),
                 ),
-              ),
-              Expanded(
                 child: DashboardMetric(
                   'Monthly expenses',
                   _money('monthly_expenses'),
+                  icon: Icons.receipt_long_outlined,
                 ),
               ),
-            ],
-          ),
+            ),
+            Expanded(
+              child: DashboardPanel(
+                onTap: () => _invoiceQueue(context, invoices ?? const []),
+                child: DashboardMetric(
+                  'Pending EFRIS invoices',
+                  invoices?.length.toString() ?? '—',
+                  icon: Icons.receipt_outlined,
+                ),
+              ),
+            ),
+          ],
         ),
         DashboardLink(
           icon: Icons.warning_amber_rounded,
           title: 'Overdue > 15 days',
           value: _money('overdue_amount'),
           urgent: Formatters.toNum(summary?['overdue_amount']) > 0,
+          alertId: 'admin-overdue',
+          alertVersion: summary?['overdue_amount']?.toString(),
           onTap: () => openWorkspace(
             context,
             const ExportReportsScreen(report: 'outstanding'),
           ),
-        ),
-        DashboardLink(
-          icon: Icons.receipt_long_outlined,
-          title: 'Pending EFRIS invoices',
-          value: invoices?.length.toString() ?? '—',
-          onTap: () => _invoiceQueue(context, invoices ?? const []),
         ),
         DashboardLink(
           icon: Icons.open_in_browser,
@@ -218,18 +232,29 @@ class AdminDashboard extends StatelessWidget {
           onTap: () => _openAdmin(context, '/dashboard'),
         ),
         const DashboardHeading('Reports'),
-        for (final entry in const [
-          (Icons.warehouse_outlined, 'Central stock', 'warehouse'),
-          (Icons.store_outlined, 'Franchise stock', 'franchise_stock'),
-          (Icons.calendar_today_outlined, 'Franchise ageing', 'outstanding'),
-          (Icons.show_chart, 'Combined sales', 'sales'),
-        ])
-          DashboardLink(
-            icon: entry.$1,
-            title: entry.$2,
-            onTap: () =>
-                openWorkspace(context, ExportReportsScreen(report: entry.$3)),
+        DashboardActions(
+          actions: [
+            for (final (icon, label, report) in const [
+              (Icons.warehouse_outlined, 'Stock report', 'warehouse'),
+              (Icons.calendar_today_outlined, 'Ageing report', 'outstanding'),
+              (Icons.show_chart, 'Sales report', 'sales'),
+            ])
+              DashboardAction(
+                icon,
+                label,
+                () =>
+                    openWorkspace(context, ExportReportsScreen(report: report)),
+              ),
+          ],
+        ),
+        DashboardLink(
+          icon: Icons.store_outlined,
+          title: 'Franchise stock',
+          onTap: () => openWorkspace(
+            context,
+            const ExportReportsScreen(report: 'franchise_stock'),
           ),
+        ),
       ],
     );
   }

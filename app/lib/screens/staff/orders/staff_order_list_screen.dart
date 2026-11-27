@@ -15,11 +15,13 @@ import '../../../widgets/common/loading_view.dart';
 class StaffOrderListScreen extends StatefulWidget {
   final OrderStatus? initialFilter;
   final bool readyToDispatchOnly;
+  final Widget? leading;
 
   const StaffOrderListScreen({
     super.key,
     this.initialFilter,
     this.readyToDispatchOnly = false,
+    this.leading,
   });
 
   @override
@@ -43,6 +45,7 @@ class _StaffOrderListScreenState extends State<StaffOrderListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: widget.leading,
         title: Text(widget.readyToDispatchOnly ? 'Dispatch queue' : 'Orders'),
         actions: [
           Consumer<OrderProvider>(

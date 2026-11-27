@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const dashboardCanvas = Color(0xfff7f9f6);
+import 'dashboard_alert.dart';
+
+export 'dashboard_sort_strip.dart';
+
+const dashboardCanvas = Color(0xfffaf8f3);
 const dashboardForest = Color(0xff123e30);
 const dashboardLime = Color(0xffe6f5e8);
 const dashboardAmber = Color(0xffffeac0);
@@ -20,14 +24,14 @@ class DashboardScaffold extends StatelessWidget {
       builder: (context, constraints) => ListView(
         padding: EdgeInsets.fromLTRB(
           constraints.maxWidth > 680 ? (constraints.maxWidth - 640) / 2 : 16,
-          18,
+          14,
           constraints.maxWidth > 680 ? (constraints.maxWidth - 640) / 2 : 16,
           24,
         ),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: 12),
+            if (i > 0) const SizedBox(height: 9),
             children[i],
           ],
         ],
@@ -228,11 +232,13 @@ class DashboardPanel extends StatelessWidget {
     required this.child,
     this.color,
     this.onTap,
+    this.padding = const EdgeInsets.all(14),
   });
 
   final Widget child;
   final Color? color;
   final VoidCallback? onTap;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -249,7 +255,7 @@ class DashboardPanel extends StatelessWidget {
               HapticFeedback.selectionClick();
               onTap!();
             },
-      child: Padding(padding: const EdgeInsets.all(14), child: child),
+      child: Padding(padding: padding, child: child),
     ),
   );
 }
@@ -274,37 +280,55 @@ class DashboardHeading extends StatelessWidget {
 }
 
 class DashboardMetric extends StatelessWidget {
-  const DashboardMetric(this.label, this.value, {super.key, this.subtitle});
+  const DashboardMetric(
+    this.label,
+    this.value, {
+    super.key,
+    this.subtitle,
+    this.icon,
+  });
 
   final String label;
   final String value;
   final String? subtitle;
+  final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: const TextStyle(
-          color: _muted,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final metric = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: _muted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
         ),
-      ),
-      const SizedBox(height: 5),
-      Text(
-        value,
-        style: const TextStyle(
-          color: dashboardForest,
-          fontSize: 19,
-          fontWeight: FontWeight.w800,
+        const SizedBox(height: 5),
+        Text(
+          value,
+          style: const TextStyle(
+            color: dashboardForest,
+            fontSize: 19,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-      ),
-      if (subtitle != null)
-        Text(subtitle!, style: const TextStyle(color: _muted, fontSize: 12)),
-    ],
-  );
+        if (subtitle != null)
+          Text(subtitle!, style: const TextStyle(color: _muted, fontSize: 12)),
+      ],
+    );
+    return icon == null
+        ? metric
+        : Row(
+            spacing: 8,
+            children: [
+              Icon(icon, size: 22, color: dashboardForest),
+              Expanded(child: metric),
+            ],
+          );
+  }
 }
 
 class DashboardProgress extends StatelessWidget {
@@ -344,6 +368,8 @@ class DashboardLink extends StatelessWidget {
     this.subtitle,
     this.value,
     this.urgent = false,
+    this.alertId,
+    this.alertVersion,
   });
 
   final IconData icon;
@@ -352,14 +378,51 @@ class DashboardLink extends StatelessWidget {
   final String? subtitle;
   final String? value;
   final bool urgent;
+  final String? alertId;
+  final String? alertVersion;
 
   @override
-  Widget build(BuildContext context) => DashboardPanel(
-    color: urgent ? dashboardAmber : null,
-    onTap: onTap,
+  Widget build(BuildContext context) {
+    final id = alertId;
+    if (urgent && id != null) {
+      return DashboardAcknowledgement(
+        id: id,
+        revision: alertVersion ?? '$title/$subtitle/$value',
+        onOpen: onTap,
+        builder: (acknowledged, open) =>
+            _panel(acknowledged: acknowledged, open: open, critical: true),
+      );
+    }
+    return _panel(acknowledged: false, open: onTap, critical: false);
+  }
+
+  Widget _panel({
+    required bool acknowledged,
+    required VoidCallback open,
+    required bool critical,
+  }) => DashboardPanel(
+    color: acknowledged
+        ? dashboardLime
+        : critical
+        ? const Color(0xffffe9e7)
+        : urgent
+        ? dashboardAmber
+        : null,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    onTap: open,
     child: Row(
       children: [
-        Icon(icon, color: dashboardForest, size: 22),
+        if (acknowledged)
+          const Icon(
+            Icons.check_circle_outline,
+            color: dashboardForest,
+            size: 22,
+            semanticLabel: 'Acknowledged',
+          )
+        else if (critical)
+          const DashboardCriticalIcon(icon: Icons.warning_amber_rounded)
+        else
+          Icon(icon, color: dashboardForest, size: 22),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -435,9 +498,10 @@ class DashboardActions extends StatelessWidget {
               child: DashboardPanel(
                 color: dashboardLime,
                 onTap: action.onTap,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    minHeight: 29 + textScaler.scale(12) * 2.5,
+                    minHeight: 24 + textScaler.scale(12) * 2,
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,

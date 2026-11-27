@@ -11,6 +11,7 @@ import '../../features/operations/presentation/requests_screen.dart';
 import '../../features/operations/presentation/returns_screen.dart';
 import '../../features/operations/presentation/reviews_targets_screen.dart';
 import '../../features/operations/presentation/workspace_ui.dart';
+import '../../models/inventory.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../../widgets/common/dashboard_donut.dart';
@@ -106,6 +107,12 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
     final overdue = Formatters.toNum(_summary?['overdue_amount']);
     final oldestDays = _summary?['oldest_outstanding_days'];
     final month = _achievement('monthly');
+    final paymentToday = _summary?['payments_today'];
+    final paymentMonth = _summary?['payments_month'];
+    final stockRevision = [
+      for (final item in alerts)
+        '${item.id}:${item.quantity}:${item.reorderLevel}:${item.lastUpdated}',
+    ]..sort();
     void payments() => _openAndRefresh(const PaymentScreen());
     void statement() => context.push('/franchise/statement');
     void stock() => FranchiseTabScope.of(context)?.onSwitchTab(3);
@@ -134,29 +141,30 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
                 : 'Showing the last loaded figures.',
             onTap: _reload,
           ),
-        DashboardDonut(
-          title: 'Monthly sales target',
-          value: month == null ? '—' : '${(month * 100).round()}%',
-          actionLabel: 'View targets',
-          onTap: targets,
-          showLegend: false,
-          segments: dashboardRatioSlices(
-            month,
-            filled: 'Achieved',
-            remaining: 'Remaining',
+        DashboardChartPair(
+          primary: DashboardDonut(
+            title: 'Monthly sales target',
+            value: _percent(month),
+            actionLabel: 'View targets',
+            onTap: targets,
+            showLegend: false,
+            segments: dashboardRatioSlices(
+              month,
+              filled: 'Achieved',
+              remaining: 'Remaining',
+            ),
+            footer: Text(
+              'Week ${_percent(_achievement('weekly'))} · YTD ${_percent(_achievement('yearly'))}',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
           ),
-        ),
-        DashboardPanel(
-          onTap: targets,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
-            children: [
-              Expanded(
-                child: DashboardProgress('Week', _achievement('weekly')),
-              ),
-              Expanded(child: DashboardProgress('YTD', _achievement('yearly'))),
-            ],
+          secondary: DashboardDonut(
+            title: 'Payments this month',
+            value: Formatters.compactCurrency(paymentMonth),
+            actionLabel: 'View payments',
+            onTap: payments,
+            segments: dashboardPaymentSlices(paymentToday, paymentMonth),
           ),
         ),
         Row(
@@ -173,6 +181,7 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
                     _summary?['stock_value'] ??
                         (inventory.items.isEmpty ? null : inventory.totalValue),
                   ),
+                  icon: Icons.inventory_2_outlined,
                 ),
               ),
             ),
@@ -186,6 +195,7 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
                   subtitle: oldestDays == null
                       ? null
                       : 'Oldest balance · $oldestDays days',
+                  icon: Icons.paid_outlined,
                 ),
               ),
             ),
@@ -202,16 +212,18 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
                 child: DashboardMetric(
                   'Paid today',
                   Formatters.compactCurrency(_summary?['payments_today']),
+                  icon: Icons.account_balance_wallet_outlined,
                 ),
               ),
             ),
             Expanded(
               child: DashboardPanel(
-                color: const Color(0xffefeafa),
+                color: dashboardLime,
                 onTap: payments,
                 child: DashboardMetric(
                   'Paid this month',
                   Formatters.compactCurrency(_summary?['payments_month']),
+                  icon: Icons.calendar_month_outlined,
                 ),
               ),
             ),
@@ -223,33 +235,30 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
             title: 'Payment overdue',
             value: _money(overdue),
             urgent: true,
+            alertId: 'franchise-payment-overdue',
+            alertVersion: '$overdue:$oldestDays',
             onTap: statement,
           ),
         if (alerts.isNotEmpty)
           DashboardLink(
             icon: Icons.inventory_2_outlined,
-            title: 'Stock alerts',
+            title: inventory.outOfStockItems.isEmpty
+                ? '${alerts.length} low-stock items'
+                : 'Stock alerts · ${alerts.length}',
             subtitle:
                 '${inventory.lowStockItems.length} low stock · ${inventory.outOfStockItems.length} out of stock',
             urgent: true,
-            onTap: () => _openList('Stock alerts', [
-              for (final item in alerts)
-                DashboardPanel(
-                  child: DashboardMetric(
-                    item.productName,
-                    item.isOutOfStock
-                        ? 'Out of stock'
-                        : '${Formatters.quantity(item.quantity)} in stock',
-                  ),
-                ),
-            ]),
+            alertId: 'franchise-stock-alerts',
+            alertVersion: stockRevision.join('|'),
+            onTap: () =>
+                openWorkspace(context, _StockAlertDetails(items: alerts)),
           ),
         const DashboardHeading('Quick actions'),
         DashboardActions(
           actions: [
             DashboardAction(
               Icons.receipt_long_outlined,
-              'Post expense',
+              'Expense',
               () => openWorkspace(
                 context,
                 const RequestFormScreen(initialType: 'expense'),
@@ -279,7 +288,17 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
                   const RequestFormScreen(initialType: 'funds'),
                 ),
               ),
-            DashboardAction(Icons.payments_outlined, 'Post payment', payments),
+            if (user?.outletType != 'own')
+              DashboardAction(
+                Icons.payments_outlined,
+                'Post payment',
+                payments,
+              ),
+            DashboardAction(
+              Icons.people_outline,
+              'Top customers',
+              _showCustomers,
+            ),
             DashboardAction(
               Icons.add_shopping_cart,
               'Place order',
@@ -287,11 +306,12 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
             ),
           ],
         ),
-        DashboardLink(
-          icon: Icons.people_outline,
-          title: 'Top 10 customers',
-          onTap: _showCustomers,
-        ),
+        if (user?.outletType == 'own')
+          DashboardLink(
+            icon: Icons.payments_outlined,
+            title: 'Post payment',
+            onTap: payments,
+          ),
         DashboardPanel(
           onTap: statement,
           child: Row(
@@ -330,6 +350,9 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
     );
   }
 
+  String _percent(double? fraction) =>
+      fraction == null ? '—' : '${(fraction * 100).round()}%';
+
   void _openList(String title, List<Widget> children) {
     openWorkspace(
       context,
@@ -363,5 +386,54 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
           ),
         ),
     ]);
+  }
+}
+
+class _StockAlertDetails extends StatefulWidget {
+  const _StockAlertDetails({required this.items});
+
+  final List<InventoryItem> items;
+
+  @override
+  State<_StockAlertDetails> createState() => _StockAlertDetailsState();
+}
+
+class _StockAlertDetailsState extends State<_StockAlertDetails> {
+  String _sort = 'Stock level';
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [...widget.items]
+      ..sort((a, b) {
+        final comparison = switch (_sort) {
+          'Newest' => '${b.lastUpdated}'.compareTo('${a.lastUpdated}'),
+          'Product' => a.productName.toLowerCase().compareTo(
+            b.productName.toLowerCase(),
+          ),
+          _ => a.quantity.compareTo(b.quantity),
+        };
+        return comparison == 0 ? a.id.compareTo(b.id) : comparison;
+      });
+    return WorkspacePage(
+      title: 'Stock alerts',
+      child: DashboardScaffold(
+        children: [
+          DashboardSortStrip(
+            options: const ['Newest', 'Stock level', 'Product'],
+            selected: _sort,
+            onSelected: (value) => setState(() => _sort = value),
+          ),
+          for (final item in items)
+            DashboardPanel(
+              child: DashboardMetric(
+                item.productName,
+                item.isOutOfStock
+                    ? 'Out of stock'
+                    : '${Formatters.quantity(item.quantity)} in stock',
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

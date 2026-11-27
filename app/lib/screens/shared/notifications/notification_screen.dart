@@ -14,9 +14,10 @@ import '../../../widgets/common/error_view.dart';
 import '../../../widgets/common/loading_view.dart';
 
 class NotificationScreen extends StatefulWidget {
-  const NotificationScreen({super.key, this.highlightedId});
+  const NotificationScreen({super.key, this.highlightedId, this.leading});
 
   final String? highlightedId;
+  final Widget? leading;
 
   @override
   State<NotificationScreen> createState() => _NotificationScreenState();
@@ -37,6 +38,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: widget.leading,
         title: const Text('Notifications'),
         actions: [
           TextButton(

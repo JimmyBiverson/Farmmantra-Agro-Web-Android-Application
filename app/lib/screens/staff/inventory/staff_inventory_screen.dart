@@ -17,10 +17,12 @@ class StaffInventoryScreen extends StatefulWidget {
     super.key,
     this.initialTab = 0,
     this.lowStockOnly = false,
+    this.leading,
   });
 
   final int initialTab;
   final bool lowStockOnly;
+  final Widget? leading;
 
   @override
   State<StaffInventoryScreen> createState() => _StaffInventoryScreenState();
@@ -55,6 +57,7 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: widget.leading,
         title: Text(
           widget.lowStockOnly
               ? 'Low-stock alerts'

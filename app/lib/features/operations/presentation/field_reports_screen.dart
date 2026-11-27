@@ -379,10 +379,12 @@ class ExportReportsScreen extends StatefulWidget {
     super.key,
     this.franchiseOnly = false,
     this.report,
+    this.leading,
   });
 
   final bool franchiseOnly;
   final String? report;
+  final Widget? leading;
   @override
   State<ExportReportsScreen> createState() => _ExportReportsScreenState();
 }
@@ -392,6 +394,7 @@ class _ExportReportsScreenState extends State<ExportReportsScreen> {
   @override
   Widget build(BuildContext context) => WorkspacePage(
     title: 'Excel reports',
+    leading: widget.leading,
     child: ListView(
       padding: const EdgeInsets.all(22),
       children: [

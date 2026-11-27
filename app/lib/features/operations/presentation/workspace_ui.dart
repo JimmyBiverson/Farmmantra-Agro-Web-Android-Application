@@ -25,18 +25,21 @@ class WorkspacePage extends StatelessWidget {
   final String title;
   final Widget child;
   final List<Widget>? actions;
+  final Widget? leading;
   final Widget? floatingActionButton;
   const WorkspacePage({
     super.key,
     required this.title,
     required this.child,
     this.actions,
+    this.leading,
     this.floatingActionButton,
   });
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: workspaceBackground,
     appBar: AppBar(
+      leading: leading,
       title: Text(title),
       backgroundColor: workspaceBackground,
       foregroundColor: workspaceGreen,

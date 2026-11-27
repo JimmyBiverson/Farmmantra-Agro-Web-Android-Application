@@ -98,6 +98,9 @@ class _FinanceDashboardState extends State<FinanceDashboard> {
     final budgetUse = budget == null
         ? null
         : Formatters.toNum(budget).toDouble() / 100;
+    final paymentToday = _summary?['payments_today'];
+    final paymentMonth = _summary?['payments_month'];
+    final overdue = Formatters.toNum(_summary?['overdue_amount']);
     void history() => FinanceTabScope.of(context)?.onSwitchTab(2);
     void checks() => FinanceTabScope.of(context)?.onSwitchTab(1);
     void expenses() => _open(const RequestsScreen(initialType: 'expense'));
@@ -118,16 +121,24 @@ class _FinanceDashboardState extends State<FinanceDashboard> {
             subtitle: _error,
             onTap: _reload,
           ),
-        DashboardDonut(
-          title: 'Monthly budget used',
-          value: budgetUse == null ? '—' : '${(budgetUse * 100).round()}%',
-          actionLabel: 'View expenses',
-          onTap: expenses,
-          showLegend: false,
-          segments: dashboardRatioSlices(
-            budgetUse,
-            filled: 'Expenses',
-            remaining: 'Budget remaining',
+        DashboardChartPair(
+          primary: DashboardDonut(
+            title: 'Monthly budget used',
+            value: budgetUse == null ? '—' : '${(budgetUse * 100).round()}%',
+            actionLabel: 'View expenses',
+            onTap: expenses,
+            segments: dashboardRatioSlices(
+              budgetUse,
+              filled: 'Used',
+              remaining: 'Remaining',
+            ),
+          ),
+          secondary: DashboardDonut(
+            title: 'Payments this month',
+            value: _money('payments_month'),
+            actionLabel: 'View payment history',
+            onTap: history,
+            segments: dashboardPaymentSlices(paymentToday, paymentMonth),
           ),
         ),
         Row(
@@ -139,43 +150,20 @@ class _FinanceDashboardState extends State<FinanceDashboard> {
                 color: dashboardLime,
                 onTap: expenses,
                 child: DashboardMetric(
-                  'Monthly expenses',
+                  'Expenses',
                   _money('monthly_expenses'),
+                  icon: Icons.receipt_long_outlined,
                 ),
               ),
             ),
             Expanded(
               child: DashboardPanel(
+                color: dashboardLime,
                 onTap: budgetReport,
                 child: DashboardMetric(
-                  'Monthly budget',
+                  'Budget',
                   _money('monthly_budget'),
-                ),
-              ),
-            ),
-          ],
-        ),
-        Row(
-          spacing: 8,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: DashboardPanel(
-                color: const Color(0xffe6f2f8),
-                onTap: history,
-                child: DashboardMetric(
-                  'Payments today',
-                  _money('payments_today'),
-                ),
-              ),
-            ),
-            Expanded(
-              child: DashboardPanel(
-                color: const Color(0xffefeafa),
-                onTap: history,
-                child: DashboardMetric(
-                  'Payments this month',
-                  _money('payments_month'),
+                  icon: Icons.track_changes_outlined,
                 ),
               ),
             ),
@@ -204,11 +192,6 @@ class _FinanceDashboardState extends State<FinanceDashboard> {
                 ),
               ),
             ),
-          ],
-        ),
-        Row(
-          spacing: 8,
-          children: [
             Expanded(
               child: DashboardPanel(
                 color: dashboardLime,
@@ -219,20 +202,16 @@ class _FinanceDashboardState extends State<FinanceDashboard> {
                 ),
               ),
             ),
-            Expanded(
-              child: DashboardPanel(
-                color: Formatters.toNum(_summary?['overdue_amount']) > 0
-                    ? const Color(0xfffde5e4)
-                    : null,
-                onTap: () =>
-                    _open(const ExportReportsScreen(report: 'outstanding')),
-                child: DashboardMetric(
-                  'Overdue > 15 days',
-                  _money('overdue_amount'),
-                ),
-              ),
-            ),
           ],
+        ),
+        DashboardLink(
+          icon: Icons.warning_amber_rounded,
+          title: 'Overdue > 15 days',
+          value: _money('overdue_amount'),
+          urgent: overdue > 0,
+          alertId: 'finance-overdue',
+          alertVersion: overdue.toString(),
+          onTap: () => _open(const ExportReportsScreen(report: 'outstanding')),
         ),
         const DashboardHeading('Shortcuts'),
         DashboardActions(

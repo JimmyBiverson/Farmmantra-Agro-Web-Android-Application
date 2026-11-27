@@ -24,6 +24,7 @@ class StaffDashboard extends StatefulWidget {
 class _StaffDashboardState extends State<StaffDashboard> {
   bool _loading = true;
   Future<void>? _pending;
+  String _sort = 'Newest';
 
   @override
   void initState() {
@@ -67,7 +68,30 @@ class _StaffDashboardState extends State<StaffDashboard> {
     final open = counts['total'];
     final overdue = summary['overdue_dispatch_orders'];
     final lowStock = summary['low_stock_products'];
-    final recent = orders.take(3).toList();
+    final onTrack = open == null || overdue == null
+        ? null
+        : (Formatters.toInt(open) - Formatters.toInt(overdue)).clamp(
+            0,
+            Formatters.toInt(open),
+          );
+    final stockRows = data['warehouse_stock'];
+    final lowStockRevision = [
+      if (stockRows is List)
+        for (final item in stockRows.whereType<Map>().where(
+          (item) => item['is_low'] == true,
+        ))
+          '${item['sku']}:${item['quantity']}:${item['reorder_level']}',
+    ]..sort();
+    final recent = ([...orders]..sort(_compareOrders)).take(3);
+    void showOverdue() => _showFollowUps(
+      title: 'Overdue orders',
+      emptyMessage: 'No orders are past the dispatch target.',
+      path: 'staff/orders?overdue=1',
+    );
+    void showLowStock() =>
+        openWorkspace(context, const StaffInventoryScreen(lowStockOnly: true));
+    void showFranchiseStock() =>
+        openWorkspace(context, const StaffInventoryScreen(initialTab: 1));
     return DashboardScaffold(
       onRefresh: _refresh,
       children: [
@@ -80,86 +104,116 @@ class _StaffDashboardState extends State<StaffDashboard> {
             subtitle: provider.error,
             onTap: _refresh,
           ),
-        DashboardDonut(
-          title: 'Open orders',
-          value: _display(open),
-          actionLabel: 'View orders',
-          legendBeside: true,
-          onTap: () => _showFollowUps(
+        DashboardChartPair(
+          primary: DashboardDonut(
             title: 'Open orders',
-            emptyMessage: 'No orders are currently open.',
-            path: 'staff/orders?open=1',
+            value: _display(open),
+            actionLabel: 'View orders',
+            onTap: () => _showFollowUps(
+              title: 'Open orders',
+              emptyMessage: 'No orders are currently open.',
+              path: 'staff/orders?open=1',
+            ),
+            segments: [
+              DashboardSlice(
+                label: 'Awaiting review',
+                amount: Formatters.toDouble(pending),
+                displayValue: _display(pending),
+                color: dashboardChartGold,
+                onTap: () => _showFollowUps(
+                  title: 'Orders awaiting review',
+                  emptyMessage: 'No orders are awaiting review.',
+                  path: 'staff/orders?open=1&status=pending',
+                ),
+              ),
+              DashboardSlice(
+                label: 'In progress',
+                amount: Formatters.toDouble(inProgress),
+                displayValue: _display(inProgress),
+                color: dashboardChartBlue,
+                onTap: () => _showFollowUps(
+                  title: 'Orders in progress',
+                  emptyMessage: 'No orders are in progress.',
+                  path: 'staff/orders?in_progress=1',
+                ),
+              ),
+              DashboardSlice(
+                label: 'Dispatched',
+                amount: Formatters.toDouble(dispatched),
+                displayValue: _display(dispatched),
+                color: dashboardChartGreen,
+                onTap: () => _showFollowUps(
+                  title: 'Dispatched orders',
+                  emptyMessage: 'No orders are out for delivery.',
+                  path: 'staff/orders?open=1&delivery_status=out_for_delivery',
+                ),
+              ),
+            ],
           ),
-          segments: [
-            DashboardSlice(
-              label: 'Awaiting review',
-              amount: Formatters.toDouble(pending),
-              displayValue: _display(pending),
-              color: dashboardChartGold,
-              onTap: () => _showFollowUps(
-                title: 'Orders awaiting review',
-                emptyMessage: 'No orders are awaiting review.',
-                path: 'staff/orders?open=1&status=pending',
+          secondary: DashboardDonut(
+            title: 'Dispatch follow-ups',
+            value: _display(overdue),
+            actionLabel: 'View overdue orders',
+            onTap: showOverdue,
+            segments: [
+              DashboardSlice(
+                label: 'On track',
+                amount: Formatters.toDouble(onTrack),
+                displayValue: _display(onTrack),
+                color: dashboardChartGreen,
+              ),
+              DashboardSlice(
+                label: 'Overdue',
+                amount: Formatters.toDouble(overdue),
+                displayValue: _display(overdue),
+                color: dashboardChartGold,
+              ),
+            ],
+          ),
+        ),
+        Row(
+          spacing: 8,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DashboardLink(
+                icon: Icons.schedule_outlined,
+                title: 'Overdue orders',
+                value: _display(overdue),
+                urgent: Formatters.toInt(overdue) > 0,
+                alertId: 'staff-dispatch-overdue',
+                onTap: showOverdue,
               ),
             ),
-            DashboardSlice(
-              label: 'In progress',
-              amount: Formatters.toDouble(inProgress),
-              displayValue: _display(inProgress),
-              color: dashboardChartBlue,
-              onTap: () => _showFollowUps(
-                title: 'Orders in progress',
-                emptyMessage: 'No orders are in progress.',
-                path: 'staff/orders?in_progress=1',
-              ),
-            ),
-            DashboardSlice(
-              label: 'Dispatched',
-              amount: Formatters.toDouble(dispatched),
-              displayValue: _display(dispatched),
-              color: dashboardChartGreen,
-              onTap: () => _showFollowUps(
-                title: 'Dispatched orders',
-                emptyMessage: 'No orders are out for delivery.',
-                path: 'staff/orders?open=1&delivery_status=out_for_delivery',
+            Expanded(
+              child: DashboardLink(
+                icon: Icons.warning_amber_outlined,
+                title: 'Low-stock alerts',
+                value: _display(lowStock),
+                urgent: Formatters.toInt(lowStock) > 0,
+                alertId: 'staff-low-stock',
+                alertVersion: '$lowStock/${lowStockRevision.join('|')}',
+                onTap: showLowStock,
               ),
             ),
           ],
-        ),
-        const DashboardHeading('Priority follow-ups'),
-        DashboardLink(
-          icon: Icons.schedule_outlined,
-          title: 'Overdue orders',
-          value: _display(overdue),
-          urgent: Formatters.toInt(overdue) > 0,
-          onTap: () => _showFollowUps(
-            title: 'Overdue orders',
-            emptyMessage: 'No orders are past the dispatch target.',
-            path: 'staff/orders?overdue=1',
-          ),
-        ),
-        DashboardLink(
-          icon: Icons.warning_amber_outlined,
-          title: 'Low-stock alerts',
-          value: _display(lowStock),
-          urgent: Formatters.toInt(lowStock) > 0,
-          onTap: () => openWorkspace(
-            context,
-            const StaffInventoryScreen(lowStockOnly: true),
-          ),
         ),
         DashboardLink(
           icon: Icons.inventory_2_outlined,
           title: 'Franchise stock',
           subtitle: 'Weekly report',
-          onTap: () =>
-              openWorkspace(context, const StaffInventoryScreen(initialTab: 1)),
+          onTap: showFranchiseStock,
         ),
         Row(
           children: [
             const Expanded(child: DashboardHeading('Recent activity')),
             TextButton(onPressed: _showOrders, child: const Text('View all')),
           ],
+        ),
+        DashboardSortStrip(
+          options: const ['Newest', 'Order status', 'Due date'],
+          selected: _sort,
+          onSelected: (value) => setState(() => _sort = value),
         ),
         if (recent.isEmpty && !_loading)
           const DashboardPanel(child: Text('Recent orders will appear here.')),
@@ -179,6 +233,23 @@ class _StaffDashboardState extends State<StaffDashboard> {
           ),
       ],
     );
+  }
+
+  int _compareOrders(Order a, Order b) {
+    final latest = (b.createdAt?.millisecondsSinceEpoch ?? 0).compareTo(
+      a.createdAt?.millisecondsSinceEpoch ?? 0,
+    );
+    final comparison = switch (_sort) {
+      'Order status' => _status(a).compareTo(_status(b)),
+      'Due date' =>
+        (a.expectedDeliveryDate?.millisecondsSinceEpoch ?? 0x7fffffffffffffff)
+            .compareTo(
+              b.expectedDeliveryDate?.millisecondsSinceEpoch ??
+                  0x7fffffffffffffff,
+            ),
+      _ => latest,
+    };
+    return comparison == 0 ? latest : comparison;
   }
 
   String _status(Order order) => order.isOutForDelivery

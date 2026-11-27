@@ -20,6 +20,7 @@ import '../../../screens/finance/finance_workspace.dart';
 import '../../../screens/shared/profile/profile_screen.dart';
 import '../../../screens/shared/notifications/notification_screen.dart';
 import '../../../widgets/common/workspace_bottom_bar.dart';
+import '../../../widgets/common/workspace_drawer.dart';
 import '../../../widgets/common/dashboard_ui.dart';
 import '../data/operations_api.dart';
 import 'role_workspace.dart';
@@ -104,6 +105,7 @@ class OperationsShell extends StatefulWidget {
 }
 
 class _OperationsShellState extends State<OperationsShell> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   int index = 0;
   Timer? _notificationTimer;
 
@@ -146,11 +148,88 @@ class _OperationsShellState extends State<OperationsShell> {
     final warehouse = role == UserRole.warehouse;
     final admin = role == UserRole.systemAdministrator;
     final unread = context.watch<NotificationProvider?>()?.unreadCount ?? 0;
+    final tabs = [
+      const BottomNavigationBarItem(
+        icon: Icon(Icons.home_outlined),
+        activeIcon: Icon(Icons.home_rounded),
+        label: 'Home',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(
+          warehouse
+              ? Icons.assignment_outlined
+              : admin
+              ? Icons.fact_check_outlined
+              : Icons.grid_view_outlined,
+        ),
+        label: warehouse
+            ? 'Orders'
+            : admin
+            ? 'Reviews'
+            : 'My work',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(
+          warehouse
+              ? Icons.inventory_2_outlined
+              : admin
+              ? Icons.bar_chart_outlined
+              : Icons.menu_book_outlined,
+        ),
+        label: warehouse
+            ? 'Inventory'
+            : admin
+            ? 'Reports'
+            : 'Learn',
+      ),
+      const BottomNavigationBarItem(
+        icon: Icon(Icons.notifications_outlined),
+        activeIcon: Icon(Icons.notifications),
+        label: 'Alerts',
+      ),
+      const BottomNavigationBarItem(
+        icon: Icon(Icons.person_outline),
+        activeIcon: Icon(Icons.person),
+        label: 'Profile',
+      ),
+    ];
+    final drawerButton = DrawerButton(
+      onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+    );
+    final workspaceActions = workspaceFor(role).actions;
+    final shortcuts = warehouse
+        ? [
+            WorkspaceDrawerShortcut(
+              'Returns',
+              Icons.assignment_return_outlined,
+              () => openWorkspace(context, const ReturnsScreen()),
+            ),
+          ]
+        : [
+            for (final action in workspaceActions)
+              if (!admin || action.title != 'Excel reports')
+                WorkspaceDrawerShortcut(
+                  action.title,
+                  action.icon,
+                  () => openWorkspace(context, action.builder(context)),
+                ),
+          ];
     final hasOwnBar =
         index == 3 ||
         (warehouse && (index == 1 || index == 2)) ||
         (admin && index == 2);
     return Scaffold(
+      key: _scaffoldKey,
+      drawer: WorkspaceDrawer(
+        role: switch (role) {
+          UserRole.salesHead => 'Sales & Marketing Head',
+          _ => role?.displayName ?? 'Farmmantra',
+        },
+        tabs: tabs,
+        activeTab: index,
+        onTabSelected: _showTab,
+        shortcuts: shortcuts,
+      ),
       backgroundColor: workspaceBackground,
       appBar: hasOwnBar
           ? null
@@ -191,7 +270,7 @@ class _OperationsShellState extends State<OperationsShell> {
             onInventory: () => _showTab(2),
           ),
           0 => OperationsHome(key: ValueKey(role)),
-          1 when warehouse => const StaffOrderListScreen(),
+          1 when warehouse => StaffOrderListScreen(leading: drawerButton),
           1 when admin => DashboardScaffold(
             children: [
               DashboardLink(
@@ -212,61 +291,17 @@ class _OperationsShellState extends State<OperationsShell> {
             ],
           ),
           1 => const OperationsHubScreen(embedded: true),
-          2 when warehouse => const StaffInventoryScreen(),
-          2 when admin => const ExportReportsScreen(),
+          2 when warehouse => StaffInventoryScreen(leading: drawerButton),
+          2 when admin => ExportReportsScreen(leading: drawerButton),
           2 => const KnowledgeScreen(embedded: true),
-          3 => const NotificationScreen(),
-          _ => const ProfileScreen(),
+          3 => NotificationScreen(leading: drawerButton),
+          _ => const ProfileScreen(showAppBar: false),
         },
       ),
       bottomNavigationBar: WorkspaceBottomBar(
         currentIndex: index,
         onTap: _showTab,
-        items: [
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home_rounded),
-            label: 'Home',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(
-              warehouse
-                  ? Icons.assignment_outlined
-                  : admin
-                  ? Icons.fact_check_outlined
-                  : Icons.grid_view_outlined,
-            ),
-            label: warehouse
-                ? 'Orders'
-                : admin
-                ? 'Reviews'
-                : 'My work',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(
-              warehouse
-                  ? Icons.inventory_2_outlined
-                  : admin
-                  ? Icons.bar_chart_outlined
-                  : Icons.menu_book_outlined,
-            ),
-            label: warehouse
-                ? 'Inventory'
-                : admin
-                ? 'Reports'
-                : 'Learn',
-          ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.notifications_outlined),
-            activeIcon: Icon(Icons.notifications),
-            label: 'Alerts',
-          ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.person_outline),
-            activeIcon: Icon(Icons.person),
-            label: 'Profile',
-          ),
-        ],
+        items: tabs,
       ),
     );
   }

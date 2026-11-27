@@ -128,6 +128,11 @@ void main() {
     testWidgets('Successful login navigates to franchise dashboard', (
       tester,
     ) async {
+      tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
       await tester.pumpWidget(buildTestApp(const FarmmantraApp()));
       await tester.pumpAndSettle(const Duration(seconds: 5));
 

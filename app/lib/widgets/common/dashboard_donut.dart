@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/utils/formatters.dart';
 import 'dashboard_ui.dart';
 
 const dashboardChartGreen = Color(0xFF247754);
@@ -27,6 +28,27 @@ List<DashboardSlice> dashboardRatioSlices(
       label: remaining,
       amount: 1 - progress,
       color: dashboardChartTrack,
+    ),
+  ];
+}
+
+List<DashboardSlice> dashboardPaymentSlices(Object? today, Object? month) {
+  if (today == null || month == null) return const [];
+  final paidToday = Formatters.toDouble(today);
+  final paidEarlier = Formatters.toDouble(month) - paidToday;
+  if (paidToday < 0 || paidEarlier < 0) return const [];
+  return [
+    DashboardSlice(
+      label: 'Today',
+      amount: paidToday,
+      displayValue: Formatters.compactCurrency(paidToday),
+      color: dashboardChartBlue,
+    ),
+    DashboardSlice(
+      label: 'Earlier',
+      amount: paidEarlier,
+      displayValue: Formatters.compactCurrency(paidEarlier),
+      color: dashboardChartGreen,
     ),
   ];
 }
@@ -57,6 +79,7 @@ class DashboardDonut extends StatelessWidget {
     required this.segments,
     this.showLegend = true,
     this.legendBeside = false,
+    this.footer,
   });
 
   final String title;
@@ -66,6 +89,7 @@ class DashboardDonut extends StatelessWidget {
   final List<DashboardSlice> segments;
   final bool showLegend;
   final bool legendBeside;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -189,6 +213,279 @@ class DashboardDonut extends StatelessWidget {
   }
 }
 
+class DashboardChartPair extends StatelessWidget {
+  const DashboardChartPair({
+    super.key,
+    required this.primary,
+    required this.secondary,
+  });
+
+  final DashboardDonut primary;
+  final DashboardDonut secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 8.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final paired = constraints.maxWidth >= 270 && scale <= 1.45;
+        final width = paired
+            ? (constraints.maxWidth - gap) / 2
+            : constraints.maxWidth;
+        final legendBeside = width - 18 >= 131 * scale;
+        final charts = [
+          SizedBox(
+            width: width,
+            child: _CompactChart(chart: primary, legendBeside: legendBeside),
+          ),
+          SizedBox(
+            width: width,
+            child: _CompactChart(
+              chart: secondary,
+              legendBeside: legendBeside,
+              rotates: true,
+            ),
+          ),
+        ];
+        return paired
+            ? IntrinsicHeight(
+                child: Row(
+                  spacing: gap,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: charts,
+                ),
+              )
+            : Column(spacing: gap, children: charts);
+      },
+    );
+  }
+}
+
+class _CompactChart extends StatefulWidget {
+  const _CompactChart({
+    required this.chart,
+    required this.legendBeside,
+    this.rotates = false,
+  });
+
+  final DashboardDonut chart;
+  final bool legendBeside;
+  final bool rotates;
+
+  @override
+  State<_CompactChart> createState() => _CompactChartState();
+}
+
+class _CompactChartState extends State<_CompactChart>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rotation = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 24),
+  );
+  bool _paused = false;
+
+  bool get _canRotate =>
+      widget.rotates &&
+      widget.chart.segments.any((slice) => slice.amount > 0) &&
+      !MediaQuery.disableAnimationsOf(context);
+
+  void _syncRotation() {
+    if (_canRotate && !_paused) {
+      if (!_rotation.isAnimating) _rotation.repeat();
+    } else if (_rotation.isAnimating) {
+      _rotation.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRotation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CompactChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncRotation();
+  }
+
+  @override
+  void dispose() {
+    _rotation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chart = widget.chart;
+    final typography = Theme.of(context).textTheme;
+    final heading = typography.titleSmall?.copyWith(
+      color: dashboardForest,
+      fontWeight: FontWeight.w800,
+      height: 1.1,
+    );
+    final amount = typography.titleMedium?.copyWith(
+      color: dashboardForest,
+      fontWeight: FontWeight.w800,
+    );
+    final hasLegend = chart.showLegend && chart.segments.isNotEmpty;
+    final ring = SizedBox.square(
+      dimension: 76,
+      child: CustomPaint(
+        painter: _Ring(
+          chart.segments,
+          dashboardChartTrack,
+          rotation: widget.rotates ? _rotation : null,
+          thickness: .11,
+        ),
+        child: Center(
+          child: Tooltip(
+            message: chart.actionLabel,
+            child: InkWell(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                chart.onTap();
+              },
+              customBorder: const CircleBorder(),
+              child: SizedBox.square(
+                dimension: 59,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(chart.value, style: amount),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.arrow_forward_rounded,
+                        color: dashboardChartGreen,
+                        size: 14,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final legend = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        for (final slice in chart.segments) _CompactLegend(slice: slice),
+      ],
+    );
+
+    return DashboardPanel(
+      padding: const EdgeInsets.fromLTRB(9, 5, 9, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 5,
+        children: [
+          SizedBox(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 42),
+              child: Row(
+                children: [
+                  Expanded(child: Text(chart.title, style: heading)),
+                  if (_canRotate)
+                    IconButton(
+                      tooltip: _paused
+                          ? 'Play chart rotation'
+                          : 'Pause chart rotation',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 42,
+                      ),
+                      iconSize: 19,
+                      color: dashboardForest,
+                      icon: Icon(
+                        _paused
+                            ? Icons.play_circle_outline
+                            : Icons.pause_circle_outline,
+                      ),
+                      onPressed: () {
+                        setState(() => _paused = !_paused);
+                        _syncRotation();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (hasLegend && widget.legendBeside)
+            Row(
+              spacing: 6,
+              children: [
+                ring,
+                Expanded(child: legend),
+              ],
+            )
+          else
+            Column(spacing: 7, children: [ring, if (hasLegend) legend]),
+          if (chart.footer case final Widget footer) footer,
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactLegend extends StatelessWidget {
+  const _CompactLegend({required this.slice});
+
+  final DashboardSlice slice;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(
+      context,
+    ).textTheme.labelSmall?.copyWith(color: dashboardForest, height: 1.15);
+    final label = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Icon(Icons.square_rounded, size: 7, color: slice.color),
+        ),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              text: slice.label,
+              children: [
+                if (slice.displayValue case final String value)
+                  TextSpan(
+                    text: ' $value',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+              ],
+            ),
+            style: style,
+          ),
+        ),
+      ],
+    );
+    return slice.onTap == null
+        ? label
+        : InkWell(
+            onTap: slice.onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 28),
+              child: Align(alignment: Alignment.centerLeft, child: label),
+            ),
+          );
+  }
+}
+
 class _LegendItem extends StatelessWidget {
   const _LegendItem({required this.segment});
 
@@ -216,16 +513,20 @@ class _LegendItem extends StatelessWidget {
 }
 
 class _Ring extends CustomPainter {
-  const _Ring(this.segments, this.track);
+  _Ring(this.segments, this.track, {this.rotation, this.thickness = .088})
+    : super(repaint: rotation);
 
   final List<DashboardSlice> segments;
   final Color track;
+  final Animation<double>? rotation;
+  final double thickness;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final strokeWidth = size.shortestSide * 0.088;
+    final strokeWidth = size.shortestSide * thickness;
     final center = size.center(Offset.zero);
-    final radius = (size.shortestSide - strokeWidth) / 2;
+    final inset = rotation == null ? 0.0 : 3.0;
+    final radius = (size.shortestSide - strokeWidth) / 2 - inset;
     final bounds = Rect.fromCircle(center: center, radius: radius);
     final paint = Paint()
       ..color = track
@@ -240,7 +541,7 @@ class _Ring extends CustomPainter {
     if (total == 0) return;
 
     final count = visible.length;
-    var start = -math.pi / 2;
+    var start = -math.pi / 2 + 2 * math.pi * (rotation?.value ?? 0);
     for (final slice in visible) {
       final sweep = 2 * math.pi * slice.amount / total;
       final gap = count == 1 ? 0.0 : math.min(0.045, sweep * 0.2);
@@ -248,9 +549,25 @@ class _Ring extends CustomPainter {
       canvas.drawArc(bounds, start + gap / 2, sweep - gap, false, paint);
       start += sweep;
     }
+    if (rotation != null) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius + strokeWidth / 2 + 1.5),
+        -math.pi / 2 + 2 * math.pi * rotation!.value,
+        math.pi / 7,
+        false,
+        Paint()
+          ..color = const Color(0xff139986)
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(covariant _Ring oldDelegate) =>
-      oldDelegate.segments != segments || oldDelegate.track != track;
+      oldDelegate.segments != segments ||
+      oldDelegate.track != track ||
+      oldDelegate.rotation != rotation ||
+      oldDelegate.thickness != thickness;
 }

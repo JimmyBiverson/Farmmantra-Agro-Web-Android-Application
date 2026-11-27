@@ -3,14 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/enums/app_enums.dart';
 import '../../core/utils/formatters.dart';
 import '../../features/operations/data/operations_api.dart';
 import '../../features/operations/presentation/requests_screen.dart';
 import '../../features/operations/presentation/returns_screen.dart';
-import '../../features/operations/presentation/reviews_targets_screen.dart';
 import '../../features/operations/presentation/workspace_ui.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/common/dashboard_donut.dart';
+import '../../widgets/common/dashboard_sort_strip.dart';
 import '../../widgets/common/dashboard_ui.dart';
 import '../staff/orders/staff_order_list_screen.dart';
 
@@ -29,6 +30,7 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
   String? _error;
   Future<void>? _pending;
   Timer? _timer;
+  String _sort = 'Expiry';
 
   @override
   void initState() {
@@ -83,13 +85,50 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
   Widget build(BuildContext context) {
     final name = context.watch<AuthProvider>().user?.name;
     final batches =
-        (_summary?['expiring_batches'] as List?)?.whereType<Map>() ??
-        const <Map>[];
+        (_summary?['expiring_batches'] as List?)?.whereType<Map>().toList() ??
+        <Map>[];
+    batches.sort((a, b) => _compareBatches(a, b, 'expires_at'));
+    final initialBatch = batches.firstOrNull;
+    final urgentBatch =
+        initialBatch != null && (_expiryDays(initialBatch) ?? 91) <= 30
+        ? initialBatch
+        : null;
+    if (_sort != 'Expiry') {
+      final key = _sort == 'Batch' ? 'batch' : 'sku';
+      batches.sort((a, b) => _compareBatches(a, b, key));
+    }
     void receive() => _open(const ReturnsScreen());
     void dispatch() =>
         _open(const StaffOrderListScreen(readyToDispatchOnly: true));
+    void review() =>
+        _open(const StaffOrderListScreen(initialFilter: OrderStatus.pending));
     final stockIn = Formatters.toDouble(_summary?['stock_in_today']);
     final stockOut = Formatters.toDouble(_summary?['stock_out_today']);
+    final ready = Formatters.toDouble(_summary?['ready_to_dispatch']);
+    final pending = Formatters.toDouble(_summary?['pending_order_reviews']);
+    final dispatchCount = _quantity('ready_to_dispatch');
+    final pendingCount = _quantity('pending_order_reviews');
+    void queue() => _open(
+      WorkspacePage(
+        title: 'Warehouse queue',
+        child: DashboardScaffold(
+          children: [
+            DashboardLink(
+              icon: Icons.local_shipping_outlined,
+              title: 'Dispatch queue',
+              value: dispatchCount,
+              onTap: dispatch,
+            ),
+            DashboardLink(
+              icon: Icons.fact_check_outlined,
+              title: 'Orders to review',
+              value: pendingCount,
+              onTap: review,
+            ),
+          ],
+        ),
+      ),
+    );
 
     return DashboardScaffold(
       onRefresh: _refresh,
@@ -104,76 +143,117 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
             subtitle: _error,
             onTap: _refresh,
           ),
-        DashboardDonut(
-          title: 'Today’s stock movement',
-          value: _summary == null
-              ? '—'
-              : '${Formatters.quantity(stockIn + stockOut)} pcs',
-          actionLabel: 'View stock',
-          legendBeside: true,
-          onTap: widget.onInventory,
-          segments: [
-            DashboardSlice(
-              label: 'Stock in',
-              amount: stockIn,
-              displayValue: '${_quantity('stock_in_today')} pcs',
-              color: dashboardChartGreen,
-            ),
-            DashboardSlice(
-              label: 'Stock out',
-              amount: stockOut,
-              displayValue: '${_quantity('stock_out_today')} pcs',
-              color: dashboardChartBlue,
-            ),
-          ],
-        ),
-        DashboardPanel(
-          onTap: widget.onInventory,
-          color: batches.isEmpty ? null : dashboardAmber,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 8,
-            children: [
-              const DashboardHeading('Batch & expiry'),
-              if (batches.isEmpty)
-                Text(
-                  _summary == null
-                      ? 'Expiry data unavailable.'
-                      : 'No stocked batches expire within 90 days.',
-                ),
-              for (final batch in batches)
-                Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${batch['sku'] ?? 'Product'}\nBatch ${batch['batch'] ?? '—'}',
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        Formatters.date(batch['expires_at']),
-                        textAlign: TextAlign.end,
-                      ),
-                    ),
-                  ],
-                ),
+        DashboardChartPair(
+          primary: DashboardDonut(
+            title: 'Stock movement',
+            value: _summary == null
+                ? '—'
+                : '${Formatters.quantity(stockIn + stockOut)} pcs',
+            actionLabel: 'View stock',
+            onTap: widget.onInventory,
+            segments: [
+              DashboardSlice(
+                label: 'In',
+                amount: stockIn,
+                displayValue: _quantity('stock_in_today'),
+                color: dashboardChartGreen,
+              ),
+              DashboardSlice(
+                label: 'Out',
+                amount: stockOut,
+                displayValue: _quantity('stock_out_today'),
+                color: dashboardChartGold,
+              ),
+            ],
+          ),
+          secondary: DashboardDonut(
+            title: 'Warehouse queue',
+            value: _summary == null
+                ? '—'
+                : '${Formatters.quantity(ready + pending)} orders',
+            actionLabel: 'View queue',
+            onTap: queue,
+            segments: [
+              DashboardSlice(
+                label: 'Ready',
+                amount: ready,
+                displayValue: dispatchCount,
+                color: const Color(0xff54cb7d),
+                onTap: dispatch,
+              ),
+              DashboardSlice(
+                label: 'Review',
+                amount: pending,
+                displayValue: pendingCount,
+                color: const Color(0xff7f87ed),
+                onTap: review,
+              ),
             ],
           ),
         ),
-        DashboardLink(
-          icon: Icons.local_shipping_outlined,
-          title: 'Dispatch queue',
-          value: '${_quantity('ready_to_dispatch')} ready',
-          onTap: dispatch,
+        if (urgentBatch != null)
+          DashboardLink(
+            icon: Icons.warning_amber_outlined,
+            title:
+                '${_batchName(urgentBatch)} ${(_expiryDays(urgentBatch) ?? 0) < 0 ? 'expired' : 'expires soon'}',
+            urgent: true,
+            alertId:
+                'warehouse-batch-${urgentBatch['sku']}-${urgentBatch['batch']}-${urgentBatch['expires_at']}',
+            onTap: widget.onInventory,
+          ),
+        DashboardPanel(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+          child: Column(
+            children: [
+              ListTile(
+                dense: true,
+                minTileHeight: 44,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.local_shipping_outlined,
+                  color: dashboardForest,
+                ),
+                title: const Text('Dispatch queue'),
+                trailing: _WarehouseCount(dispatchCount),
+                onTap: dispatch,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                dense: true,
+                minTileHeight: 44,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.assignment_return_outlined,
+                  color: dashboardForest,
+                ),
+                title: const Text('Incoming returns'),
+                trailing: _WarehouseCount(
+                  _quantity('incoming_returns'),
+                  color: dashboardAmber,
+                ),
+                onTap: receive,
+              ),
+            ],
+          ),
         ),
-        DashboardLink(
-          icon: Icons.assignment_return_outlined,
-          title: 'Incoming goods returns',
-          value: _quantity('incoming_returns'),
-          urgent: Formatters.toNum(_summary?['incoming_returns']) > 0,
-          onTap: receive,
-        ),
+        if (batches.isEmpty)
+          DashboardPanel(
+            onTap: widget.onInventory,
+            child: Text(
+              _summary == null
+                  ? 'Expiry data unavailable.'
+                  : 'No stocked batches expire within 90 days.',
+            ),
+          ),
+        for (final batch in batches)
+          DashboardLink(
+            icon: Icons.inventory_2_outlined,
+            title: _batchName(batch),
+            subtitle: batch['sku']?.toString(),
+            value: _expiryLabel(batch),
+            onTap: widget.onInventory,
+          ),
+        const DashboardHeading('Quick actions'),
         DashboardActions(
           actions: [
             DashboardAction(
@@ -181,7 +261,11 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
               'Receive stock',
               widget.onInventory,
             ),
-            DashboardAction(Icons.inventory_2_outlined, 'Pack order', dispatch),
+            DashboardAction(
+              Icons.inventory_2_outlined,
+              'Pack orders',
+              dispatch,
+            ),
             DashboardAction(
               Icons.account_balance_wallet_outlined,
               'Request funds',
@@ -189,18 +273,65 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
             ),
           ],
         ),
-        DashboardLink(
-          icon: Icons.fact_check_outlined,
-          title: 'Orders to review',
-          value: _quantity('pending_order_reviews'),
-          onTap: () => _open(const OrderReviewsScreen()),
-        ),
-        DashboardLink(
-          icon: Icons.account_balance_wallet_outlined,
-          title: 'Warehouse funds',
-          onTap: () => _open(const RequestsScreen(initialType: 'funds')),
+        DashboardSortStrip(
+          options: const ['Expiry', 'Product', 'Batch'],
+          selected: _sort,
+          onSelected: (value) => setState(() => _sort = value),
         ),
       ],
     );
   }
+
+  static int _compareBatches(Map a, Map b, String field) =>
+      (a[field]?.toString().toLowerCase() ?? '').compareTo(
+        b[field]?.toString().toLowerCase() ?? '',
+      );
+
+  static int? _expiryDays(Map batch) {
+    final expires = DateTime.tryParse(batch['expires_at']?.toString() ?? '');
+    if (expires == null) return null;
+    final now = DateTime.now();
+    return DateTime.utc(
+      expires.year,
+      expires.month,
+      expires.day,
+    ).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+  }
+
+  static String _batchName(Map batch) =>
+      batch['batch']?.toString().isNotEmpty == true
+      ? "Batch ${batch['batch']}"
+      : batch['sku']?.toString() ?? 'Warehouse batch';
+
+  static String _expiryLabel(Map batch) => switch (_expiryDays(batch)) {
+    null => 'Expiry unknown',
+    < 0 => 'Expired',
+    0 => 'Expires today',
+    1 => 'Expires in 1 day',
+    final days => 'Expires in $days days',
+  };
+}
+
+class _WarehouseCount extends StatelessWidget {
+  const _WarehouseCount(this.count, {this.color = dashboardLime});
+
+  final String count;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 8,
+    children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(count, style: const TextStyle(fontWeight: FontWeight.w800)),
+      ),
+      const Icon(Icons.chevron_right, size: 18),
+    ],
+  );
 }

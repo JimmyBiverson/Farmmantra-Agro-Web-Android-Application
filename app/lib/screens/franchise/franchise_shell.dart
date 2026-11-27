@@ -1,7 +1,10 @@
 import '../../features/operations/presentation/operations_home.dart';
 import '../../features/operations/presentation/knowledge_screen.dart';
+import '../../features/operations/presentation/requests_screen.dart';
+import '../../features/operations/presentation/returns_screen.dart';
 import '../../features/operations/presentation/workspace_ui.dart';
 import '../../widgets/common/workspace_bottom_bar.dart';
+import '../../widgets/common/workspace_drawer.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -42,6 +45,7 @@ class FranchiseShell extends StatefulWidget {
 
 class _FranchiseShellState extends State<FranchiseShell>
     with AutoRefreshMixin<FranchiseShell> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _currentTab = 0;
   bool _isExiting = false;
   final List<int> _tabHistory = [];
@@ -201,6 +205,34 @@ class _FranchiseShellState extends State<FranchiseShell>
 
   @override
   Widget build(BuildContext context) {
+    final outletType = context.watch<AuthProvider>().user?.outletType;
+    const tabs = [
+      BottomNavigationBarItem(
+        icon: Icon(Icons.dashboard_outlined),
+        activeIcon: Icon(Icons.dashboard),
+        label: 'Dashboard',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.shopping_bag_outlined),
+        activeIcon: Icon(Icons.shopping_bag),
+        label: 'Orders',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.storefront_outlined),
+        activeIcon: Icon(Icons.storefront),
+        label: 'Products',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.inventory_2_outlined),
+        activeIcon: Icon(Icons.inventory_2),
+        label: 'Stock',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.person_outline),
+        activeIcon: Icon(Icons.person),
+        label: 'More',
+      ),
+    ];
     return FranchiseTabScope(
       tabNotifier: _tabNotifier,
       onSwitchTab: _switchTab,
@@ -208,6 +240,59 @@ class _FranchiseShellState extends State<FranchiseShell>
         canPop: false,
         onPopInvokedWithResult: (_, _) => _handleBack(),
         child: Scaffold(
+          key: _scaffoldKey,
+          drawer: WorkspaceDrawer(
+            role: switch (outletType) {
+              'own' => 'Own Outlet',
+              'appointed' => 'Appointed Franchise',
+              _ => 'Franchise Partner',
+            },
+            tabs: tabs,
+            activeTab: _currentTab,
+            onTabSelected: _switchTab,
+            trailingTabs: 1,
+            shortcuts: [
+              WorkspaceDrawerShortcut(
+                'New sale',
+                Icons.point_of_sale_outlined,
+                () => openWorkspace(context, const CreateSaleScreen()),
+              ),
+              WorkspaceDrawerShortcut(
+                'Goods returns',
+                Icons.assignment_return_outlined,
+                () => openWorkspace(context, const ReturnsScreen()),
+              ),
+              WorkspaceDrawerShortcut(
+                'Payments',
+                Icons.payments_outlined,
+                () => context.push('/franchise/payment'),
+              ),
+              if (outletType == 'own')
+                WorkspaceDrawerShortcut(
+                  'Request funds',
+                  Icons.account_balance_wallet_outlined,
+                  () => openWorkspace(
+                    context,
+                    const RequestsScreen(initialType: 'funds'),
+                  ),
+                ),
+              WorkspaceDrawerShortcut(
+                'Account statement',
+                Icons.receipt_long_outlined,
+                () => context.push('/franchise/statement'),
+              ),
+              WorkspaceDrawerShortcut(
+                'Alerts',
+                Icons.notifications_outlined,
+                () => openWorkspace(context, const NotificationScreen()),
+              ),
+              WorkspaceDrawerShortcut(
+                'My workspace',
+                Icons.grid_view_outlined,
+                () => openWorkspace(context, const OperationsHubScreen()),
+              ),
+            ],
+          ),
           appBar: AppBar(
             title: Text(_getAppBarTitle()),
             actions: [
@@ -281,33 +366,7 @@ class _FranchiseShellState extends State<FranchiseShell>
           bottomNavigationBar: WorkspaceBottomBar(
             currentIndex: _currentTab,
             onTap: _switchTab,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.dashboard_outlined),
-                activeIcon: Icon(Icons.dashboard),
-                label: 'Dashboard',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.shopping_bag_outlined),
-                activeIcon: Icon(Icons.shopping_bag),
-                label: 'Orders',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.storefront_outlined),
-                activeIcon: Icon(Icons.storefront),
-                label: 'Products',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.inventory_2_outlined),
-                activeIcon: Icon(Icons.inventory_2),
-                label: 'Stock',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.person_outline),
-                activeIcon: Icon(Icons.person),
-                label: 'More',
-              ),
-            ],
+            items: tabs,
           ),
         ),
       ),
@@ -315,6 +374,10 @@ class _FranchiseShellState extends State<FranchiseShell>
   }
 
   Future<void> _handleBack() async {
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
     if (_isExiting) return;
     if (_tabHistory.isNotEmpty) {
       _setTab(_tabHistory.removeLast());

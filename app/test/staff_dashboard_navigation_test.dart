@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _StaffApi extends MockApiService {
   @override
@@ -39,6 +40,12 @@ void main() {
   testWidgets('staff shortcuts open filtered orders and inventory', (
     tester,
   ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(
+      tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+    );
     Uri? orderRequest;
     final api = _StaffApi();
     await http.runWithClient(
@@ -64,7 +71,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Dispatched'));
+        await tester.tap(find.text('Dispatched 3', findRichText: true));
         await tester.pumpAndSettle();
         expect(find.text('Dispatched orders'), findsOneWidget);
         expect(

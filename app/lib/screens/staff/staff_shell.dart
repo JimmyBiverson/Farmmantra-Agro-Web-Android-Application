@@ -2,6 +2,7 @@ import '../../features/operations/presentation/operations_home.dart';
 import '../../features/operations/presentation/knowledge_screen.dart';
 import '../../features/operations/presentation/workspace_ui.dart';
 import '../../widgets/common/workspace_bottom_bar.dart';
+import '../../widgets/common/workspace_drawer.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +34,7 @@ class StaffShell extends StatefulWidget {
 
 class _StaffShellState extends State<StaffShell>
     with AutoRefreshMixin<StaffShell> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _currentTab = 0;
   bool _isExiting = false;
   OrderStatus? _ordersFilter;
@@ -127,6 +129,33 @@ class _StaffShellState extends State<StaffShell>
 
   @override
   Widget build(BuildContext context) {
+    const tabs = [
+      BottomNavigationBarItem(
+        icon: Icon(Icons.dashboard_outlined),
+        activeIcon: Icon(Icons.dashboard),
+        label: 'Home',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.assignment_outlined),
+        activeIcon: Icon(Icons.assignment),
+        label: 'Orders',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.warehouse_outlined),
+        activeIcon: Icon(Icons.warehouse),
+        label: 'Inventory',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.notifications_outlined),
+        activeIcon: Icon(Icons.notifications),
+        label: 'Alerts',
+      ),
+      BottomNavigationBarItem(
+        icon: Icon(Icons.person_outline),
+        activeIcon: Icon(Icons.person),
+        label: 'Profile',
+      ),
+    ];
     return StaffTabScope(
       tabNotifier: _tabNotifier,
       onSwitchTab: _switchTab,
@@ -135,6 +164,28 @@ class _StaffShellState extends State<StaffShell>
         canPop: false,
         onPopInvokedWithResult: (_, _) => _handleBack(),
         child: Scaffold(
+          key: _scaffoldKey,
+          drawer: WorkspaceDrawer(
+            role: 'Farmmantra Staff',
+            tabs: tabs,
+            activeTab: _currentTab,
+            onTabSelected: _switchTab,
+            shortcuts: [
+              WorkspaceDrawerShortcut(
+                'Weekly stock report',
+                Icons.summarize_outlined,
+                () => openWorkspace(
+                  context,
+                  const StaffInventoryScreen(initialTab: 1),
+                ),
+              ),
+              WorkspaceDrawerShortcut(
+                'Knowledge library',
+                Icons.menu_book_outlined,
+                () => openWorkspace(context, const KnowledgeScreen()),
+              ),
+            ],
+          ),
           appBar: AppBar(
             title: Text(_getAppBarTitle()),
             actions: [
@@ -192,33 +243,7 @@ class _StaffShellState extends State<StaffShell>
           bottomNavigationBar: WorkspaceBottomBar(
             currentIndex: _currentTab,
             onTap: _switchTab,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.dashboard_outlined),
-                activeIcon: Icon(Icons.dashboard),
-                label: 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.assignment_outlined),
-                activeIcon: Icon(Icons.assignment),
-                label: 'Orders',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.warehouse_outlined),
-                activeIcon: Icon(Icons.warehouse),
-                label: 'Inventory',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.notifications_outlined),
-                activeIcon: Icon(Icons.notifications),
-                label: 'Alerts',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.person_outline),
-                activeIcon: Icon(Icons.person),
-                label: 'Profile',
-              ),
-            ],
+            items: tabs,
           ),
         ),
       ),
@@ -226,6 +251,10 @@ class _StaffShellState extends State<StaffShell>
   }
 
   Future<void> _handleBack() async {
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
     if (_isExiting) return;
     if (_tabHistory.isNotEmpty) {
       _setTab(_tabHistory.removeLast());
