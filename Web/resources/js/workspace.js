@@ -1,4 +1,5 @@
 import Chart from 'chart.js/auto';
+import { initializeAdminDashboard } from './admin-dashboard';
 
 export function initializeWorkspace() {
     const wrapTables = () => document.querySelectorAll('main table').forEach(table => {
@@ -56,6 +57,7 @@ export function initializeWorkspace() {
 
     const dashboard = document.getElementById('fm-dashboard-content');
     if (!dashboard) return;
+    const mountAdminDashboard = initializeAdminDashboard(dashboard);
     const palette = ['#3e8054','#9fbc75','#c4a45e','#709c95','#ae7661','#647f64'];
     function renderCharts() {
         const script = dashboard.querySelector('[data-dashboard-charts]');
@@ -67,16 +69,19 @@ export function initializeWorkspace() {
             const line = config.type === 'line';
             const dark = document.documentElement.classList.contains('dark');
             const chartText = dark ? '#b5c9bf' : '#4b6257';
+            const adminTrend = canvas.closest('.fm-admin-sales');
+            const lineColor = dark && adminTrend ? '#8dec81' : '#428850';
             new Chart(canvas, {
                 type: config.type,
-                data: {labels:config.labels,datasets:[{label:line?'Sales (UGX)':'Total',data:config.values,borderColor:line?'#4e8457':undefined,backgroundColor:line?'rgba(117,161,88,.1)':palette,borderWidth:line?2:0,fill:line,tension:.3,pointRadius:2,hoverOffset:4}]},
+                data: {labels:config.labels,datasets:[{label:line?'Sales (UGX)':'Total',data:config.values,borderColor:line?lineColor:undefined,backgroundColor:line?(dark && adminTrend?'rgba(95,190,88,.2)':'rgba(117,161,88,.1)'):palette,borderWidth:line?2:0,fill:line,tension:.3,cubicInterpolationMode:adminTrend?'monotone':'default',pointRadius:2,hoverOffset:4}]},
                 options:{responsive:true,maintainAspectRatio:false,animation:{duration:250},...(line?{}:{cutout:'67%'}),plugins:{legend:{display:!line,position:'bottom',labels:{color:chartText,boxWidth:9,padding:15}}},...(line?{scales:{x:{grid:{display:false},ticks:{maxTicksLimit:6,color:chartText,font:{size:10}}},y:{beginAtZero:true,grid:{color:'rgba(128,150,128,.1)'},ticks:{color:chartText,font:{size:10},callback:value=>new Intl.NumberFormat('en',{notation:'compact'}).format(value)}}}}:{})}
             });
         });
     }
     let busy = false;
     async function refreshDashboard() {
-        if (busy || document.hidden || currentDialog || dashboard.contains(document.activeElement)) return;
+        const active = document.activeElement;
+        if (busy || document.hidden || currentDialog || (dashboard.contains(active) && active.matches(':focus-visible,input,textarea,select'))) return;
         busy = true;
         const status = document.getElementById('fm-live-status');
         try {
@@ -85,6 +90,7 @@ export function initializeWorkspace() {
             const data = await response.json();
             dashboard.querySelectorAll('canvas').forEach(canvas => Chart.getChart(canvas)?.destroy());
             dashboard.innerHTML = data.html;
+            mountAdminDashboard();
             renderCharts();
             wrapTables();
             status.dataset.state = 'online';

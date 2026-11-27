@@ -38,6 +38,7 @@ use App\Services\OrderService;
 use App\Services\PaymentService;
 use App\Services\SaleService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -126,6 +127,9 @@ class WebController extends Controller
                 ->pluck('amount', 'payment_day');
             $overdue = Order::where('received_at', '<', $now->copy()->subDays(15))
                 ->whereRaw('COALESCE(received_amount, total_amount) > amount_paid');
+            $lowStock = WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level');
+            $overdueDispatch = Order::dispatchOverdue();
+            $pendingInvoices = Order::whereNotNull('closed_at')->whereNull('efris_reference');
             $monthlyRequests = OperationRequest::whereBetween('entry_date', [$monthStart->toDateString(), $monthEnd->toDateString()]);
             $expenses = (clone $monthlyRequests)->where('type', 'expense')->where('status', 'approved')->sum('amount');
             $budget = $monthlyRequests->where('type', 'budget')->sum('amount');
@@ -138,21 +142,27 @@ class WebController extends Controller
                 'payments_today' => $paymentDays->get($now->toDateString(), 0),
                 'payments_month' => $paymentDays->sum(),
                 'overdue_receivables' => $overdue->sum(DB::raw('COALESCE(received_amount, total_amount) - amount_paid')),
-                'pending_invoices' => Order::whereNotNull('closed_at')->whereNull('efris_reference')->count(),
+                'pending_invoices' => (clone $pendingInvoices)->count(),
                 'pending_order_reviews' => Order::where('status', 'pending')->where('review_stage', 'admin')->count(),
                 'ready_to_dispatch' => Order::readyToDispatch()->count(),
                 'pending_returns' => GoodsReturn::where('status', 'admin')->count(),
                 'monthly_expenses' => $expenses,
                 'monthly_budget' => $budget,
                 'budget_used_percentage' => $budget > 0 ? round($expenses / $budget * 100, 1) : null,
-                'overdue_dispatch_orders' => Order::dispatchOverdue()->count(),
+                'overdue_dispatch_orders' => (clone $overdueDispatch)->count(),
                 'total_sales_this_month' => Sale::whereMonth('sale_date', $now->month)->whereYear('sale_date', $now->year)->sum('final_amount'),
                 'total_sales_last_month' => Sale::whereMonth('sale_date', $now->copy()->subMonth()->month)->whereYear('sale_date', $now->copy()->subMonth()->year)->sum('final_amount'),
                 'total_sales_ytd' => Sale::whereYear('sale_date', $now->year)->sum('final_amount'),
                 'total_outstanding' => Franchise::where('account_balance', '>', 0)->sum('account_balance'),
-                'low_stock_products' => WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level')->count(),
+                'low_stock_products' => (clone $lowStock)->count(),
                 'total_inventory_value' => WarehouseInventory::join('products', 'products.id', '=', 'warehouse_inventories.product_id')
                     ->sum(DB::raw('warehouse_inventories.quantity * products.standard_price')),
+            ];
+            $dashboard['priority_alerts'] = [
+                'low-stock' => $this->dashboardAlert($lowStock, 'updated_at', ['quantity', 'reorder_level']),
+                'overdue-dispatch' => $this->dashboardAlert($overdueDispatch, 'created_at'),
+                'overdue-payment' => $this->dashboardAlert($overdue, 'received_at', ['amount_paid', 'received_amount', 'total_amount']),
+                'efris' => $this->dashboardAlert($pendingInvoices, 'closed_at'),
             ];
             $dashboard['payments_trend'] = collect(range(1, $now->day))
                 ->map(fn (int $day): float => (float) ($paymentDays[$monthStart->copy()->day($day)->toDateString()] ?? 0));
@@ -229,6 +239,29 @@ class WebController extends Controller
     }
 
     // ── Admin Pages ──────────────────────────────────────────
+    /**
+     * @param  array<int, string>  $revisionColumns
+     * @return array{latest_at: ?string, revision: string}
+     */
+    private function dashboardAlert(Builder $query, string $date, array $revisionColumns = []): array
+    {
+        $latest = null;
+        $hash = hash_init('sha256');
+
+        foreach ((clone $query)->select(['id', $date, ...$revisionColumns])->orderBy('id')->toBase()->cursor() as $row) {
+            $timestamp = $row->{$date};
+            if ($timestamp !== null && ($latest === null || $timestamp > $latest)) {
+                $latest = $timestamp;
+            }
+            hash_update($hash, json_encode((array) $row, JSON_THROW_ON_ERROR)."\n");
+        }
+
+        return [
+            'latest_at' => $latest === null ? null : Carbon::parse($latest)->toIso8601String(),
+            'revision' => hash_final($hash),
+        ];
+    }
+
     public function adminFranchises()
     {
         $franchises = Franchise::withCount(['users', 'orders', 'sales'])->latest()->paginate(20);

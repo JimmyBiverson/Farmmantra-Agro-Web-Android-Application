@@ -320,7 +320,7 @@
             .topbar > div:last-child { min-width: 0; }
         }
 </style>
-    <link rel="stylesheet" href="{{ asset('farmmantra.css') }}">
+    <link rel="stylesheet" href="{{ asset('farmmantra.css') }}?v={{ filemtime(public_path('farmmantra.css')) }}">
     @yield('head')
 </head>
 <body class="h-full" x-data="{ sidebarOpen: false, sidebarCollapsed: false, mobile: matchMedia('(max-width: 1024px)').matches }"
