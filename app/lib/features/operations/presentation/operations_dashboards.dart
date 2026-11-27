@@ -4,7 +4,6 @@ import '../../../core/enums/user_role.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../screens/franchise/customers/customer_list_screen.dart';
 import '../../../widgets/common/dashboard_donut.dart';
-import '../../../widgets/common/dashboard_sort_strip.dart';
 import '../../../widgets/common/dashboard_ui.dart';
 import 'field_reports_screen.dart';
 import 'outlet_work.dart';
