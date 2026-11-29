@@ -22,14 +22,29 @@ class ExportController extends Controller
         $type = $data['report'];
         abort_if($actor->isFranchisePartner() && ($type !== 'franchise_stock' || ! $actor->franchise_id), 403);
         $rows = match ($type) {
-            'warehouse' => WarehouseInventory::with('product')->get()->map(fn ($r) => ['Central warehouse', $r->product?->sku, $r->product?->name, $r->quantity, $r->product?->batch_number, $r->product?->manufactured_at, $r->product?->expires_at]),
+            'warehouse' => WarehouseInventory::with(['product', 'availableLots'])->get()->map(function (WarehouseInventory $stock): array {
+                $lots = $stock->availableLots;
+                $legacyQuantity = round($stock->available_quantity - $lots->sum('remaining_quantity'), 2);
+                $batches = $lots->pluck('batch_number')->unique();
+                if ($legacyQuantity > 0) {
+                    $batches->push($stock->product?->batch_number ?: 'Opening / untracked stock');
+                }
+
+                return [
+                    'Central warehouse', $stock->product?->sku, $stock->product?->name,
+                    $stock->physical_on_hand, (float) $stock->reserved_quantity, $stock->available_quantity,
+                    $batches->unique()->implode(', '),
+                    $lots->map(fn ($lot) => $lot->manufactured_at?->toDateString())->when($legacyQuantity > 0, fn ($dates) => $dates->push($stock->product?->manufactured_at))->filter()->unique()->implode(', '),
+                    $lots->map(fn ($lot) => $lot->expires_at?->toDateString())->when($legacyQuantity > 0, fn ($dates) => $dates->push($stock->product?->expires_at))->filter()->unique()->implode(', '),
+                ];
+            }),
             'franchise_stock' => FranchiseInventory::with(['product', 'franchise'])->when($actor->isFranchisePartner(), fn ($q) => $q->where('franchise_id', $actor->franchise_id))->get()->map(fn ($r) => [$r->franchise?->name, $r->product?->sku, $r->product?->name, $r->quantity, $r->total_value, $r->product?->batch_number, $r->product?->expires_at]),
             'outstanding' => Order::with('franchise')->whereNotNull('received_at')->whereRaw('COALESCE(received_amount, total_amount) > amount_paid')->get()->map(fn ($r) => [$r->franchise?->name, $r->order_number, $r->received_at->toDateString(), $r->received_at->copy()->addDays(15)->toDateString(), (int) $r->received_at->diffInDays(now()), $r->balance_due]),
             'sales' => Sale::with(['franchise', 'customer'])->when($data['from'] ?? null, fn ($q, $v) => $q->whereDate('sale_date', '>=', $v))->when($data['to'] ?? null, fn ($q, $v) => $q->whereDate('sale_date', '<=', $v))->get()->map(fn ($r) => [$r->sale_number, $r->franchise?->name, $r->customer?->name, $r->sale_date->toDateString(), $r->final_amount, $r->total_cost, round((float) $r->final_amount - (float) $r->total_cost, 2)]),
             default => OperationRequest::with('user')->where('type', 'expense')->when($data['from'] ?? null, fn ($q, $v) => $q->whereDate('entry_date', '>=', $v))->when($data['to'] ?? null, fn ($q, $v) => $q->whereDate('entry_date', '<=', $v))->get()->map(fn ($r) => [$r->number, $r->user?->name, $r->title, $r->entry_date->toDateString(), $r->amount, $r->status]),
         };
         $headers = match ($type) {
-            'warehouse' => ['Location', 'Code', 'Product', 'Quantity', 'Batch', 'Manufactured', 'Expiry'],
+            'warehouse' => ['Location', 'Code', 'Product', 'Physical on hand', 'Reserved', 'Available', 'Available batch numbers', 'Manufactured', 'Expiry'],
             'franchise_stock' => ['Franchise', 'Code', 'Product', 'Quantity', 'Value', 'Batch', 'Expiry'],
             'outstanding' => ['Franchise', 'Order', 'Received', 'Due', 'Age (days)', 'Outstanding'],
             'sales' => ['Sale', 'Franchise', 'Customer', 'Date', 'Sales', 'Cost', 'Margin'],

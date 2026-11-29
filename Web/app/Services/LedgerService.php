@@ -4,8 +4,11 @@ namespace App\Services;
 
 use App\Models\AccountTransaction;
 use App\Models\Franchise;
+use App\Models\Order;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -14,6 +17,89 @@ use Illuminate\Support\Facades\DB;
  */
 class LedgerService
 {
+    /**
+     * @return array{committed_credit: float, net_committed_amount: float, credit_exposure: float, available_credit: ?float, credit_used_percentage: float}
+     */
+    public static function creditPosition(Franchise $franchise, ?int $excludedOrderId = null): array
+    {
+        $committed = (float) self::openCreditOrders()
+            ->where('franchise_id', $franchise->id)
+            ->when($excludedOrderId !== null, fn ($orders) => $orders->whereKeyNot($excludedOrderId))
+            ->sum('total_amount');
+
+        $cashAdvances = self::cashAdvances(self::unreceivedCashOrders()->where('franchise_id', $franchise->id)->get());
+
+        return self::summarizeCreditPosition($franchise, $committed, $cashAdvances);
+    }
+
+    public static function creditRiskEntries(): Collection
+    {
+        $franchises = Franchise::query()->get(['id', 'name', 'code', 'account_balance', 'credit_limit']);
+        $committed = self::openCreditOrders()->selectRaw('franchise_id, SUM(total_amount) as amount')
+            ->groupBy('franchise_id')->pluck('amount', 'franchise_id');
+        $cashAdvances = self::unreceivedCashOrders()->get()->groupBy('franchise_id')
+            ->map(fn (Collection $orders) => self::cashAdvances($orders));
+        $overdueBalance = Order::where('received_at', '<=', now()->subDays(15))
+            ->whereRaw('COALESCE(received_amount, total_amount) > amount_paid')
+            ->selectRaw('franchise_id, SUM(COALESCE(received_amount, total_amount) - amount_paid) as amount')
+            ->groupBy('franchise_id')->pluck('amount', 'franchise_id');
+
+        return $franchises->map(function (Franchise $franchise) use ($committed, $cashAdvances, $overdueBalance): array {
+            $position = self::summarizeCreditPosition($franchise, (float) $committed->get($franchise->id, 0), (float) $cashAdvances->get($franchise->id, 0));
+
+            return [
+                'id' => $franchise->id,
+                'name' => $franchise->name,
+                'code' => $franchise->code,
+                'balance' => $franchise->account_balance,
+                'credit_limit' => $franchise->credit_limit,
+                'utilization' => $position['credit_used_percentage'],
+                'available_credit' => $position['available_credit'],
+                'committed_credit' => $position['committed_credit'],
+                'credit_exposure' => $position['credit_exposure'],
+                'overdue_amount' => round((float) $overdueBalance->get($franchise->id, 0), 2),
+            ];
+        })->filter(fn (array $row) => $row['balance'] > 0 || $row['committed_credit'] > 0 || $row['credit_exposure'] > 0 || $row['overdue_amount'] > 0)
+            ->sortByDesc('credit_exposure')->values();
+    }
+
+    private static function openCreditOrders(): Builder
+    {
+        return Order::where(fn (Builder $orders) => $orders->where('payment_terms', 'credit')->orWhereNull('payment_terms'))
+            ->whereIn('status', ['pending', 'approved', 'adjusted'])
+            ->whereNull('received_at');
+    }
+
+    private static function unreceivedCashOrders(): Builder
+    {
+        return Order::query()->select(['orders.id', 'orders.franchise_id', 'orders.total_amount', 'orders.payment_terms'])
+            ->where('payment_terms', 'cash')
+            ->where('status', 'approved')
+            ->whereNull('received_at')
+            ->withCashPaymentTotal();
+    }
+
+    private static function cashAdvances(Collection $orders): float
+    {
+        return (float) $orders->sum(fn (Order $order) => (float) $order->total_amount - $order->cash_payment_remaining);
+    }
+
+    private static function summarizeCreditPosition(Franchise $franchise, float $committed, float $cashAdvances): array
+    {
+        // Cash advances pay their own orders and do not fund new credit.
+        $netCommitted = round((float) $franchise->account_balance + $committed + $cashAdvances, 2);
+        $exposure = max(0.0, $netCommitted);
+        $limit = (float) $franchise->credit_limit;
+
+        return [
+            'committed_credit' => round($committed, 2),
+            'net_committed_amount' => $netCommitted,
+            'credit_exposure' => $exposure,
+            'available_credit' => $limit > 0 ? max(0.0, round($limit - $netCommitted, 2)) : null,
+            'credit_used_percentage' => $limit > 0 ? round(($exposure / $limit) * 100, 1) : 0.0,
+        ];
+    }
+
     /** Increase the amount owed (purchase / opening balance). */
     public static function charge(Franchise $franchise, string $type, float $amount, string $description, ?Model $reference = null, ?string $referenceNumber = null, ?int $userId = null): AccountTransaction
     {

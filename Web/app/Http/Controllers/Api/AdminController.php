@@ -39,7 +39,7 @@ class AdminController extends Controller
                     ->sum('final_amount'),
                 'total_sales_ytd' => Sale::whereYear('sale_date', $now->year)->sum('final_amount'),
                 'total_outstanding' => Franchise::where('account_balance', '>', 0)->sum('account_balance'),
-                'low_stock_products' => WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level')->count(),
+                'low_stock_products' => WarehouseInventory::lowStock()->count(),
                 'total_inventory_value' => WarehouseInventory::join('products', 'products.id', '=', 'warehouse_inventories.product_id')
                     ->sum(DB::raw('warehouse_inventories.quantity * products.standard_price')),
             ],

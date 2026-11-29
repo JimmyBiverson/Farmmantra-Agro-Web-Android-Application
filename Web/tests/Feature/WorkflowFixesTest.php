@@ -134,7 +134,7 @@ class WorkflowFixesTest extends TestCase
         $this->assertEquals('declined', $order->items()->first()->status);
     }
 
-    public function test_order_approve_marks_items_approved_and_decrements_warehouse(): void
+    public function test_order_approve_reserves_stock_until_dispatched(): void
     {
         $order = $this->placeOrder();
 
@@ -152,7 +152,29 @@ class WorkflowFixesTest extends TestCase
         $this->assertEquals('approved', $order->items()->first()->status);
 
         $warehouse = WarehouseInventory::where('product_id', $this->product->id)->first();
+        $this->assertEquals(100, (float) $warehouse->quantity);
+        $this->assertEquals(10, (float) $warehouse->reserved_quantity);
+        $this->assertEquals(90, $warehouse->available_quantity);
+
+        $this->postJson("/api/staff/orders/{$order->id}/dispatch", ['dispatch_means' => 'truck'])->assertOk();
+        $warehouse->refresh();
         $this->assertEquals(90, (float) $warehouse->quantity);
+        $this->assertEquals(0, (float) $warehouse->reserved_quantity);
+        $this->postJson("/api/staff/orders/{$order->id}/dispatch", ['dispatch_means' => 'truck'])->assertUnprocessable();
+        $this->assertEquals(90, (float) $warehouse->fresh()->quantity);
+    }
+
+    public function test_dispatch_preserves_existing_stock_deductions_for_legacy_orders(): void
+    {
+        $order = $this->placeOrder();
+        $order->update(['status' => 'approved']);
+        $warehouse = WarehouseInventory::where('product_id', $this->product->id)->firstOrFail();
+        $warehouse->update(['quantity' => 90]);
+
+        Sanctum::actingAs($this->warehouseUser);
+        $this->postJson("/api/staff/orders/{$order->id}/dispatch", ['dispatch_means' => 'truck'])->assertOk();
+        $this->assertEquals(90, (float) $warehouse->fresh()->quantity);
+        $this->assertEquals(0, (float) $warehouse->fresh()->reserved_quantity);
     }
 
     public function test_order_adjust_allows_fractional_quantity_and_marks_item_adjusted(): void

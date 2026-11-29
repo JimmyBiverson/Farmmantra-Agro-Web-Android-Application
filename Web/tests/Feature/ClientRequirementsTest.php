@@ -526,10 +526,15 @@ class ClientRequirementsTest extends TestCase
         $this->actingAs($this->staff)->post(route('web.ops.orders.approve', $order), ['expected_delivery_date' => now()->addDays(2)->toDateString()])->assertForbidden();
         $this->completeOrderReviews($order);
         $this->actingAs($this->warehouse)->post(route('web.ops.orders.approve', $order), ['expected_delivery_date' => now()->addDays(2)->toDateString()])->assertSessionHas('success');
-        $this->assertEquals(990, (float) WarehouseInventory::where('product_id', $this->abc1l->id)->value('quantity'));
+        $inventory = WarehouseInventory::where('product_id', $this->abc1l->id)->firstOrFail();
+        $this->assertEquals(1000, (float) $inventory->quantity);
+        $this->assertEquals(10, (float) $inventory->reserved_quantity);
         $this->assertNotNull(StockReceipt::where('order_id', $order->id)->first(), 'Web approval creates the stock receipt');
 
+        $this->actingAs($this->gulu)->get(route('web.franchise.orders'))->assertOk()->assertSee('Ready for dispatch')->assertSee('On credit');
         $this->actingAs($this->warehouse)->post(route('web.ops.orders.dispatch', $order), ['dispatch_means' => 'truck', 'dispatch_vehicle' => 'UBB 001A'])->assertSessionHas('success');
+        $this->assertEquals(990, (float) $inventory->fresh()->quantity);
+        $this->assertEquals(0, (float) $inventory->fresh()->reserved_quantity);
         $this->actingAs($this->warehouse)->post(route('web.ops.orders.arrived', $order))->assertSessionHas('success');
 
         $receipt = StockReceipt::where('order_id', $order->id)->first();
@@ -565,7 +570,9 @@ class ClientRequirementsTest extends TestCase
 
         // Approval uses the adjusted quantity for stock and the receipt.
         $this->approve($order);
-        $this->assertEquals(995, (float) WarehouseInventory::where('product_id', $this->abc1l->id)->value('quantity'));
+        $inventory = WarehouseInventory::where('product_id', $this->abc1l->id)->firstOrFail();
+        $this->assertEquals(1000, (float) $inventory->quantity);
+        $this->assertEquals(5, (float) $inventory->reserved_quantity);
         $this->assertEquals(5, (float) StockReceipt::where('order_id', $order->id)->first()->items()->where('product_id', $this->abc1l->id)->value('ordered_quantity'));
     }
 

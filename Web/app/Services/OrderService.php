@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Events\BusinessDataChanged;
 use App\Events\OrderStatusChanged;
+use App\Models\Franchise;
 use App\Models\FranchiseInventory;
 use App\Models\Order;
 use App\Models\Product;
@@ -18,7 +20,7 @@ use Illuminate\Validation\ValidationException;
  * Order lifecycle shared by the API (mobile) and the web dashboard so both
  * channels apply exactly the same stock, pricing, ledger and audit rules.
  *
- * pending → approved (warehouse, signed) → [cash: payment accepted] →
+ * pending → approved (warehouse reserves stock) → [cash: full payment accepted] →
  * out_for_delivery (warehouse dispatch, means recorded, signed) → delivered →
  * confirmed (franchise accepts delivery + T&C, signed; stock & ledger updated)
  */
@@ -38,6 +40,7 @@ class OrderService
         }
 
         $order = DB::transaction(function () use ($user, $items, $notes, $paymentTerms) {
+            $franchise = Franchise::whereKey($user->franchise_id)->lockForUpdate()->firstOrFail();
             $order = Order::create([
                 'order_number' => Order::generateOrderNumber(),
                 'franchise_id' => $user->franchise_id,
@@ -80,19 +83,7 @@ class OrderService
                 $totalTax += round($quantity * $unitTax, 2);
             }
 
-            // Credit orders must stay within the franchise credit limit. Cash
-            // orders are paid before dispatch, so they are not limited.
-            $franchise = $user->franchise;
-            if ($paymentTerms === 'credit' && $franchise && (float) $franchise->credit_limit > 0) {
-                $creditLimit = (float) $franchise->credit_limit;
-                $outstanding = (float) $franchise->account_balance;
-
-                if (($outstanding + $totalAmount) > $creditLimit) {
-                    throw ValidationException::withMessages([
-                        'order' => 'This order exceeds the franchise credit limit (limit: '.number_format($creditLimit, 0).', projected outstanding: '.number_format($outstanding + $totalAmount, 0).'). Choose cash terms or reduce the order.',
-                    ]);
-                }
-            }
+            self::assertCreditAvailable($franchise, $order, $totalAmount);
 
             $order->update([
                 'total_amount' => round($totalAmount, 2),
@@ -116,7 +107,7 @@ class OrderService
             'staff/orders/detail',
         );
 
-        event(new OrderStatusChanged($order, 'pending', 'pending'));
+        self::publish($order);
 
         return $order;
     }
@@ -133,19 +124,21 @@ class OrderService
         foreach ($order->items as $item) {
             $qty = (float) ($item->adjusted_quantity ?? $item->quantity);
             $warehouse = WarehouseInventory::where('product_id', $item->product_id)->first();
-            if ($qty > 0 && (! $warehouse || (float) $warehouse->quantity < $qty)) {
+            if ($qty > 0 && (! $warehouse || $warehouse->available_quantity < $qty)) {
                 throw ValidationException::withMessages(['order' => "Insufficient warehouse stock for {$item->product->name}."]);
             }
         }
 
         $order = DB::transaction(function () use ($order, $actor, $expectedDeliveryDate, $notes) {
+            $franchise = Franchise::whereKey($order->franchise_id)->lockForUpdate()->firstOrFail();
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             if ($order->status !== 'pending') {
                 throw ValidationException::withMessages(['order' => 'Order is not pending.']);
             }
             ReviewService::assertWarehouseReady($order);
+            self::assertCreditAvailable($franchise, $order, (float) $order->total_amount);
 
-            foreach ($order->items as $item) {
+            foreach ($order->items()->with('product')->orderBy('product_id')->orderBy('id')->get() as $item) {
                 // An adjusted quantity replaces the originally requested quantity.
                 $qty = (float) ($item->adjusted_quantity ?? $item->quantity);
                 if ($item->adjusted_quantity !== null) {
@@ -156,12 +149,19 @@ class OrderService
 
                 if ($qty > 0) {
                     $warehouse = WarehouseInventory::where('product_id', $item->product_id)->lockForUpdate()->first();
-                    if (! $warehouse || (float) $warehouse->quantity < $qty) {
+                    if (! $warehouse || $warehouse->available_quantity < $qty) {
                         throw ValidationException::withMessages(['order' => 'Warehouse stock changed. Please review the available quantity.']);
                     }
-                    $warehouse->quantity -= $qty;
+                    $lots = WarehouseReceiptService::deductLots((int) $item->product_id, $qty);
+                    if ($lots !== []) {
+                        $item->forceFill(['dispatch_lot' => [
+                            'batch' => collect($lots)->pluck('batch')->filter()->unique()->implode(', '),
+                            'expiry' => collect($lots)->pluck('expiry')->filter()->sort()->first(),
+                            'lots' => $lots,
+                        ]])->save();
+                    }
+                    $warehouse->reserved_quantity += $qty;
                     $warehouse->save();
-                    StockMovement::log('warehouse_out', $item->product_id, -$qty, $item->unit_price, Order::class, $order->id, "Order {$order->order_number} approved", $actor->id);
                 }
             }
 
@@ -178,6 +178,7 @@ class OrderService
                 'approval_signature' => $signature->signature_number,
                 'expected_delivery_date' => $expectedDeliveryDate,
                 'notes' => $notes ?? $order->notes,
+                'inventory_reserved_at' => now(),
             ]);
 
             $stockReceipt = StockReceipt::create([
@@ -225,7 +226,8 @@ class OrderService
             'order_approved', Order::class, $order->id, 'staff/orders/detail',
         );
 
-        event(new OrderStatusChanged($order, 'approved', 'pending'));
+        self::publish($order);
+        BusinessDataChanged::publish('stock', (int) $order->franchise_id);
 
         return $order;
     }
@@ -235,17 +237,22 @@ class OrderService
         self::assertCanManage($actor);
         ReviewService::assertWarehouseReady($order);
 
-        if ($order->status !== 'pending') {
-            throw ValidationException::withMessages(['order' => 'Order is not pending.']);
-        }
+        DB::transaction(function () use ($order, $actor, $reason) {
+            $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            ReviewService::assertWarehouseReady($locked);
+            if ($locked->status !== 'pending') {
+                throw ValidationException::withMessages(['order' => 'Order is not pending.']);
+            }
 
-        $order->update([
-            'status' => 'declined',
-            'declined_by' => $actor->id,
-            'declined_at' => now(),
-            'decline_reason' => $reason,
-        ]);
-        $order->items()->update(['status' => 'declined']);
+            $locked->update([
+                'status' => 'declined',
+                'declined_by' => $actor->id,
+                'declined_at' => now(),
+                'decline_reason' => $reason,
+            ]);
+            $locked->items()->update(['status' => 'declined']);
+        });
+        $order->refresh();
 
         ActivityLogger::orderDeclined($order, $actor->id, $reason);
 
@@ -265,7 +272,7 @@ class OrderService
             'order_declined', Order::class, $order->id, 'staff/orders/detail',
         );
 
-        event(new OrderStatusChanged($order, 'declined', 'pending'));
+        self::publish($order);
 
         return $order->fresh(['franchise', 'items.product.category']);
     }
@@ -278,28 +285,27 @@ class OrderService
             throw ValidationException::withMessages(['dispatch_means' => 'Choose how the order is dispatched.']);
         }
 
-        if ($order->status !== 'approved' || in_array($order->delivery_status, ['out_for_delivery', 'delivered', 'confirmed'], true)) {
-            throw ValidationException::withMessages(['order' => 'Only approved orders that have not been dispatched can be dispatched.']);
-        }
-
-        // Cash orders are paid before dispatch; credit orders ship on account.
-        if ($order->payment_terms === 'cash') {
-            $hasAcceptedPayment = $order->acceptedPayments()->exists();
-            $readyForDelivery = in_array($order->delivery_status, ['payment_verified', 'ready_for_delivery'], true);
-            if (! $hasAcceptedPayment && ! $readyForDelivery) {
-                throw ValidationException::withMessages([
-                    'order' => 'This is a cash order. Finance must first accept a payment for it before it can be dispatched.',
-                ]);
-            }
-        }
-
-        return DB::transaction(function () use ($order, $actor, $means, $vehicle, $remarks) {
+        $order = DB::transaction(function () use ($order, $actor, $means, $vehicle, $remarks) {
+            Franchise::whereKey($order->franchise_id)->lockForUpdate()->firstOrFail();
             $order = Order::lockForUpdate()->findOrFail($order->id);
-            if ($order->status !== 'approved' || in_array($order->delivery_status, ['out_for_delivery', 'delivered', 'confirmed'], true)) {
-                throw ValidationException::withMessages(['order' => 'The order is no longer awaiting dispatch.']);
+            if (! $order->can_dispatch) {
+                throw ValidationException::withMessages(['order' => $order->dispatch_blocker ?? 'The order is no longer awaiting dispatch.']);
             }
-            foreach ($order->items()->with('product')->get() as $item) {
-                $item->forceFill(['dispatch_lot' => ['batch' => $item->product?->batch_number, 'expiry' => $item->product?->expires_at]])->save();
+            foreach ($order->items()->with('product')->orderBy('product_id')->orderBy('id')->get() as $item) {
+                if ($item->dispatch_lot === null) {
+                    $item->forceFill(['dispatch_lot' => ['batch' => $item->product?->batch_number, 'expiry' => $item->product?->expires_at]])->save();
+                }
+                if ($order->inventory_reserved_at !== null && (float) $item->quantity > 0) {
+                    $quantity = (float) $item->quantity;
+                    $warehouse = WarehouseInventory::where('product_id', $item->product_id)->lockForUpdate()->first();
+                    if (! $warehouse || (float) $warehouse->reserved_quantity < $quantity || (float) $warehouse->quantity < $quantity) {
+                        throw ValidationException::withMessages(['order' => 'The reserved warehouse stock no longer matches this order. Review inventory before dispatch.']);
+                    }
+                    $warehouse->quantity -= $quantity;
+                    $warehouse->reserved_quantity -= $quantity;
+                    $warehouse->save();
+                    StockMovement::log('warehouse_out', $item->product_id, -$quantity, $item->unit_price, Order::class, $order->id, "Order {$order->order_number} dispatched", $actor->id);
+                }
             }
             $signature = SignatureService::sign($actor, 'order_dispatched', $order, ['means' => $means, 'vehicle' => $vehicle]);
 
@@ -319,47 +325,51 @@ class OrderService
                 'means' => $means, 'vehicle' => $vehicle, 'remarks' => $remarks, 'signature' => $signature->signature_number,
             ]);
 
-            NotificationService::send(
-                self::franchiseUserIds($order->franchise_id),
-                'Dispatched — '.$order->order_number,
-                "Your order has been dispatched by {$label}".($vehicle ? " ({$vehicle})" : '').($remarks ? ". {$remarks}" : '').'. Please receive and accept it in the app.',
-                'delivery',
-                Order::class,
-                $order->id,
-                'franchise/orders/detail',
-            );
-
-            event(new OrderStatusChanged($order, 'approved', 'out_for_delivery'));
-
-            NotificationService::send(
-                User::where('is_active', true)->whereHas('role', fn ($q) => $q->where('name', 'System Administrator'))->pluck('id')->all(),
-                'Dispatched — '.$order->order_number,
-                'Warehouse dispatched '.$order->order_number.' by '.$label.($remarks ? ': '.$remarks : '.'),
-                'delivery', Order::class, $order->id, 'operations',
-            );
-
-            return $order->fresh();
+            return $order;
         });
+
+        $label = Order::DISPATCH_MEANS[$means];
+        NotificationService::send(
+            self::franchiseUserIds($order->franchise_id),
+            'Dispatched — '.$order->order_number,
+            "Your order has been dispatched by {$label}".($vehicle ? " ({$vehicle})" : '').($remarks ? ". {$remarks}" : '').'. Please receive and accept it in the app.',
+            'delivery',
+            Order::class,
+            $order->id,
+            'franchise/orders/detail',
+        );
+
+        NotificationService::send(
+            User::where('is_active', true)->whereHas('role', fn ($q) => $q->where('name', 'System Administrator'))->pluck('id')->all(),
+            'Dispatched — '.$order->order_number,
+            'Warehouse dispatched '.$order->order_number.' by '.$label.($remarks ? ': '.$remarks : '.'),
+            'delivery', Order::class, $order->id, 'operations',
+        );
+
+        self::publish($order);
+        BusinessDataChanged::publish('stock', (int) $order->franchise_id);
+
+        return $order;
     }
 
     public static function markDelivered(Order $order, User $actor): Order
     {
         self::assertCanManage($actor);
 
-        if ($order->delivery_status !== 'out_for_delivery') {
+        $updated = Order::whereKey($order->id)
+            ->where('delivery_status', 'out_for_delivery')
+            ->update(['delivery_status' => 'delivered', 'arrived_at' => now(), 'arrival_reported_by' => $actor->id]);
+        if (! $updated) {
             throw ValidationException::withMessages(['order' => 'Order is not out for delivery.']);
         }
-
-        // The order is only "delivered" (and stock/ledger updated) once the
-        // franchise accepts the delivery; here the goods have arrived.
-        $order->update(['delivery_status' => 'delivered']);
+        $order->refresh();
 
         ActivityLogger::log('delivery_completed', "Order {$order->order_number} marked as arrived at franchise", $order, $actor->id);
 
         $franchiseUsers = self::franchiseUserIds($order->franchise_id);
         NotificationService::send(
             $franchiseUsers,
-            'Delivered — '.$order->order_number,
+            'Arrived — '.$order->order_number,
             'Your order has arrived. Please count the goods, read the terms and accept the delivery in the app.',
             'delivery',
             Order::class,
@@ -368,12 +378,12 @@ class OrderService
         );
         NotificationService::send(
             User::where('is_active', true)->whereHas('role', fn ($q) => $q->where('name', 'System Administrator'))->pluck('id')->all(),
-            'Delivered — '.$order->order_number,
+            'Arrived — '.$order->order_number,
             'Warehouse reported arrival of '.$order->order_number.'. Franchise acceptance is pending.',
             'delivery', Order::class, $order->id, 'operations',
         );
 
-        event(new OrderStatusChanged($order, 'delivered', 'delivered'));
+        self::publish($order);
 
         return $order->fresh();
     }
@@ -411,12 +421,16 @@ class OrderService
         }
 
         $receipt = DB::transaction(function () use ($stockReceipt, $user, $submitted, $notes) {
+            $franchise = Franchise::whereKey($stockReceipt->franchise_id)->lockForUpdate()->firstOrFail();
             $lockedReceipt = StockReceipt::whereKey($stockReceipt->id)->lockForUpdate()->firstOrFail();
             if ($lockedReceipt->status !== 'pending') {
                 throw ValidationException::withMessages(['receipt' => 'This receipt has already been processed.']);
             }
             $items = $lockedReceipt->items()->with(['product', 'orderItem'])->get();
             $order = $lockedReceipt->order()->lockForUpdate()->firstOrFail();
+            if (! in_array($order->delivery_status, ['out_for_delivery', 'delivered'], true)) {
+                throw ValidationException::withMessages(['receipt' => 'This order can no longer be received.']);
+            }
 
             $receivedValue = 0.0;
             foreach ($items as $item) {
@@ -480,10 +494,10 @@ class OrderService
 
             // The franchise is charged for what it actually received. Short
             // deliveries are not billed (no loophole for undelivered goods).
-            if ($user->franchise && $receivedValue > 0) {
-                LedgerService::charge($user->franchise, 'purchase', $receivedValue, "Purchase — order {$order->order_number}", $order, $order->order_number, $user->id);
-                PaymentService::allocateOutstanding($user->franchise->fresh());
+            if ($receivedValue > 0) {
+                LedgerService::charge($franchise, 'purchase', $receivedValue, "Purchase — order {$order->order_number}", $order, $order->order_number, $user->id);
             }
+            PaymentService::allocateOutstanding($franchise);
 
             return $lockedReceipt->fresh(['items.product', 'order']);
         });
@@ -500,9 +514,32 @@ class OrderService
             'staff/orders/detail',
         );
 
-        event(new OrderStatusChanged($receipt->order, 'delivered', 'confirmed'));
+        self::publish($receipt->order);
+        BusinessDataChanged::publish('stock', (int) $receipt->franchise_id);
 
         return $receipt;
+    }
+
+    private static function assertCreditAvailable(Franchise $franchise, Order $order, float $amount): void
+    {
+        $limit = (float) $franchise->credit_limit;
+        if ($order->payment_terms === 'cash' || $limit <= 0) {
+            return;
+        }
+
+        $position = LedgerService::creditPosition($franchise, $order->id);
+        $projectedExposure = round($position['net_committed_amount'] + $amount, 2);
+        if ($projectedExposure > $limit) {
+            throw ValidationException::withMessages([
+                'order' => 'This order exceeds the franchise credit limit after outstanding balances and open credit orders. Choose cash terms or reduce the order.',
+            ]);
+        }
+    }
+
+    private static function publish(Order $order): void
+    {
+        DB::afterCommit(fn () => event(new OrderStatusChanged($order, $order->status, $order->delivery_status)));
+        BusinessDataChanged::publish('orders', (int) $order->franchise_id);
     }
 
     private static function assertCanManage(User $actor): void

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\BusinessDataChanged;
 use App\Models\Order;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +35,8 @@ class ReviewService
             return $locked;
         });
         NotificationService::send(User::orderWatchers()->pluck('id')->merge(OrderService::franchiseUserIds($result->franchise_id))->unique()->all(), 'Order review: '.$result->order_number, 'Current stage: '.$result->review_stage, 'order', Order::class, $result->id, 'staff/orders/detail');
+        BusinessDataChanged::publish('orders', (int) $result->franchise_id);
 
-        return $result;
+        return $result->append(Order::TRACKING_FIELDS);
     }
 }

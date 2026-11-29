@@ -45,7 +45,7 @@
                         <th class="px-4 py-3 text-center">Actions</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody data-business-list="orders payments stock">
                     @forelse($orders as $order)
                     <tr class="border-b" style="border-color:var(--border-color)">
                         <td class="px-4 py-3 text-sm font-medium" style="color:var(--text-primary)">{{ $order->order_number }}</td>
@@ -53,15 +53,7 @@
                         <td class="px-4 py-3 text-sm" style="color:var(--text-secondary)">{{ $order->items->count() }} items</td>
                         <td class="px-4 py-3 text-sm font-semibold text-right" style="color:var(--text-primary)">UGX {{ number_format($order->total_amount) }}</td>
                         <td class="px-4 py-3 text-center">
-                            @if($order->status === 'pending')
-                            <span class="badge badge-warning">Pending</span>
-                            @elseif($order->status === 'approved')
-                            <span class="badge badge-success">Approved</span>
-                            @elseif($order->status === 'delivered')
-                            <span class="badge badge-info">Delivered</span>
-                            @else
-                            <span class="badge badge-danger">Declined</span>
-                            @endif
+                            @include('partials.order-tracking-status')
                         </td>
                         <td class="px-4 py-3 text-xs" style="color:var(--text-muted)">{{ $order->created_at->format('M d, Y') }}</td>
                         <td class="px-4 py-3 text-center">

@@ -253,9 +253,8 @@
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Initial Warehouse Stock</label>
-                        <input type="number" name="initial_stock" min="0" step="0.01" placeholder="0" value="0">
-                        <p class="text-[10px] mt-1" style="color:var(--text-muted)">Units available at warehouse after creation</p>
+                        <p class="text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Warehouse stock</p>
+                        <p class="text-xs" style="color:var(--text-muted)">After saving this product, use Stock In to post units received at the warehouse.</p>
                     </div>
                     <div>
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Reorder Level</label>
@@ -463,14 +462,13 @@
                 <div class="rounded-lg p-3" style="background:rgba(99,102,241,0.07);border:1px solid rgba(99,102,241,0.2)">
                     <div class="flex items-center gap-2 mb-2">
                         <i class="fas fa-boxes-stacking text-xs" style="color:var(--accent)"></i>
-                        <span class="text-xs font-bold" style="color:var(--text-primary)">Warehouse Stock Adjustment</span>
+                        <span class="text-xs font-bold" style="color:var(--text-primary)">Warehouse Stock</span>
                         <span class="text-[10px] ml-auto" style="color:var(--text-muted)">Current: <span x-text="editProduct.warehouse_qty ?? '—'"></span> units</span>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">New Quantity</label>
-                            <input type="number" name="warehouse_qty" min="0" step="0.01" :placeholder="editProduct.warehouse_qty ?? '0'" x-model="editProduct.new_warehouse_qty">
-                            <p class="text-[10px] mt-1" style="color:var(--text-muted)">Leave blank to keep current</p>
+                            <a href="{{ route('web.staff.inventory') }}" class="text-xs underline" style="color:var(--accent)">Manage warehouse stock</a>
+                            <p class="text-xs mt-1" style="color:var(--text-muted)">Post receipts and adjustments from Warehouse Stock.</p>
                         </div>
                         <div>
                             <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Reorder Level</label>

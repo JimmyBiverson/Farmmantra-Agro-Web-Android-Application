@@ -22,10 +22,13 @@
                         <th class="px-4 py-3 text-center">Actions</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody data-business-list="payments">
                     @forelse($payments as $p)
                     <tr class="border-b" style="border-color:var(--border-color)">
-                        <td class="px-4 py-3 text-sm font-medium" style="color:var(--accent)">{{ $p->payment_number }}</td>
+                        <td class="px-4 py-3 text-sm font-medium" style="color:var(--accent)">
+                            {{ $p->payment_number }}
+                            @if($p->orders->isNotEmpty())<div class="fm-muted">{{ $p->orders->pluck('order_number')->join(', ') }}</div>@endif
+                        </td>
                         <td class="px-4 py-3 text-sm" style="color:var(--text-secondary)">{{ $p->franchise?->name }}</td>
                         <td class="px-4 py-3 text-sm font-semibold text-right" style="color:var(--text-primary)">UGX {{ number_format($p->amount) }}</td>
                         <td class="px-4 py-3 text-sm" style="color:var(--text-secondary)">{{ ucfirst(str_replace('_', ' ', $p->payment_method)) }}</td>
@@ -47,11 +50,17 @@
                             @endif
                         </td>
                         <td class="px-4 py-3 text-center">
-                            @if($p->status === 'pending')
+                            @if(in_array($p->status, ['pending', 'verified'], true))
                             <div class="flex items-center justify-center gap-1">
                                 <form action="{{ route('web.finance.payments.accept', $p->id) }}" method="POST" class="inline">
                                     @csrf
-                                    <button type="submit" class="btn-action btn-approve" title="Accept Payment">
+                                    @if($p->status === 'pending')
+                                        <label class="block text-xs" for="verified-payment-{{ $p->id }}">Verified amount (UGX)</label>
+                                        <input id="verified-payment-{{ $p->id }}" type="number" min="0" max="{{ $p->amount }}" step="0.01" name="verified_amount" value="{{ $p->amount }}" required class="w-32 rounded border px-2 py-1 text-sm" style="background:var(--bg-input);border-color:var(--border-color);color:var(--text-primary)">
+                                    @else
+                                        <div class="fm-muted">Verified UGX {{ number_format($p->verified_amount, 2) }}</div>
+                                    @endif
+                                    <button type="submit" class="btn-action btn-approve" title="Accept Payment" aria-label="Accept payment {{ $p->payment_number }}">
                                         <i class="fas fa-check"></i>
                                     </button>
                                 </form>

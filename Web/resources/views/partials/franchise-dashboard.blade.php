@@ -23,6 +23,10 @@
                         <div class="h-1.5 rounded-full {{ ($d['summary']['credit_used_percentage'] ?? 0) > 80 ? 'gradient-rose' : 'gradient-indigo' }}" style="width: {{ min($d['summary']['credit_used_percentage'] ?? 0, 100) }}%"></div>
                     </div>
                 @endif
+                @if(($stat['has_progress'] ?? false) && isset($d['summary']['available_credit']))
+                    <p class="text-xs mt-1.5" style="color:var(--text-secondary)">Available credit UGX {{ number_format($d['summary']['available_credit']) }}</p>
+                    <p class="text-xs mt-0.5" style="color:var(--text-muted)">Open credit orders UGX {{ number_format($d['summary']['committed_credit']) }}</p>
+                @endif
                 @if(($stat['has_low_stock'] ?? false) && ($d['summary']['low_stock_items'] ?? 0) > 0)
                     <p class="text-xs text-red-500 mt-1.5">{{ $d['summary']['low_stock_items'] }} items low stock</p>
                 @endif

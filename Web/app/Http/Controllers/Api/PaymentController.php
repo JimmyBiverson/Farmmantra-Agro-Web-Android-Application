@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\BusinessDataChanged;
 use App\Http\Controllers\Controller;
 use App\Models\PaymentSubmission;
 use App\Models\User;
@@ -9,6 +10,7 @@ use App\Services\NotificationService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 class PaymentController extends Controller
 {
@@ -78,15 +80,16 @@ class PaymentController extends Controller
 
         $proofPath = $request->file('proof_of_payment')->store('payment-proofs', 'local');
 
-        // Allow a rejected / info-requested payment to be re-submitted for review.
-        $newStatus = $paymentSubmission->status === 'pending' ? 'pending' : 'pending';
-
-        $paymentSubmission->update([
+        $updated = PaymentSubmission::whereKey($paymentSubmission->id)->whereIn('status', ['pending', 'rejected', 'info_requested'])->update([
             'proof_of_payment_path' => $proofPath,
-            'status' => $newStatus,
+            'status' => 'pending',
             'rejection_reason' => null,
             'info_request_note' => null,
         ]);
+        if (! $updated) {
+            Storage::disk('local')->delete($proofPath);
+            abort(422, 'Verified and accepted payments cannot be resubmitted.');
+        }
 
         $financeIds = User::whereHas('role', fn ($q) => $q->where('name', 'Finance Department'))
             ->pluck('id')
@@ -101,6 +104,7 @@ class PaymentController extends Controller
             $paymentSubmission->id,
             'finance/payments/detail',
         );
+        BusinessDataChanged::publish('payments', (int) $paymentSubmission->franchise_id);
 
         return response()->json([
             'message' => 'Proof of payment uploaded. Payment is pending review again.',

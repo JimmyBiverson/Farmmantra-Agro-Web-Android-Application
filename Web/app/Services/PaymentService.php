@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\BusinessDataChanged;
 use App\Events\OrderStatusChanged;
 use App\Models\AccountTransaction;
 use App\Models\Franchise;
@@ -46,23 +47,25 @@ class PaymentService
             }
         }
 
-        $payment = PaymentSubmission::create([
-            'payment_number' => PaymentSubmission::generatePaymentNumber(),
-            'franchise_id' => $user->franchise_id,
-            'order_id' => $orderIds[0] ?? null,
-            'amount' => $data['amount'],
-            'payment_method' => $data['payment_method'],
-            'transaction_reference' => $data['transaction_reference'] ?? null,
-            'bank_name' => $data['bank_name'] ?? null,
-            'proof_of_payment_path' => $proof?->store('payment-proofs', 'local'),
-            'finance_notes' => null,
-            'status' => 'pending',
-            'submitted_at' => now(),
-        ]);
+        $proofPath = $proof?->store('payment-proofs', 'local');
+        $payment = DB::transaction(function () use ($user, $data, $orderIds, $proofPath) {
+            $payment = PaymentSubmission::create([
+                'payment_number' => PaymentSubmission::generatePaymentNumber(),
+                'franchise_id' => $user->franchise_id,
+                'order_id' => $orderIds[0] ?? null,
+                'amount' => $data['amount'],
+                'payment_method' => $data['payment_method'],
+                'transaction_reference' => $data['transaction_reference'] ?? null,
+                'bank_name' => $data['bank_name'] ?? null,
+                'proof_of_payment_path' => $proofPath,
+                'finance_notes' => null,
+                'status' => 'pending',
+                'submitted_at' => now(),
+            ]);
+            $payment->orders()->attach($orderIds, ['allocated_amount' => 0]);
 
-        foreach ($orderIds as $orderId) {
-            $payment->orders()->attach($orderId, ['allocated_amount' => 0]);
-        }
+            return $payment;
+        });
 
         ActivityLogger::paymentSubmitted($payment);
 
@@ -77,6 +80,8 @@ class PaymentService
             'finance/payments/detail',
         );
 
+        BusinessDataChanged::publish('payments', (int) $payment->franchise_id);
+
         return $payment->load('orders');
     }
 
@@ -89,13 +94,17 @@ class PaymentService
             throw ValidationException::withMessages(['verified_amount' => 'Verified amount must be between 0 and the submitted amount.']);
         }
 
-        $payment->update([
+        $updated = PaymentSubmission::whereKey($payment->id)->where('status', 'pending')->update([
             'status' => 'verified',
             'verified_by' => $actor->id,
             'verified_at' => now(),
             'verified_amount' => $verifiedAmount,
             'finance_notes' => $notes,
         ]);
+        if (! $updated) {
+            throw ValidationException::withMessages(['payment' => 'Payment is no longer pending.']);
+        }
+        $payment->refresh();
 
         ActivityLogger::paymentVerified($payment, $actor->id);
 
@@ -109,6 +118,8 @@ class PaymentService
             'franchise/payments/detail',
         );
 
+        BusinessDataChanged::publish('payments', (int) $payment->franchise_id);
+
         return $payment->fresh(['franchise', 'orders']);
     }
 
@@ -119,11 +130,19 @@ class PaymentService
             throw ValidationException::withMessages(['payment' => 'Payment must be verified first.']);
         }
 
-        [$payment, $linkedOrders] = DB::transaction(function () use ($payment, $actor) {
+        [$payment, $readyOrders] = DB::transaction(function () use ($payment, $actor) {
+            $franchise = Franchise::whereKey($payment->franchise_id)->lockForUpdate()->firstOrFail();
             $locked = PaymentSubmission::whereKey($payment->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'verified') {
                 throw ValidationException::withMessages(['payment' => 'Payment must be verified first.']);
             }
+
+            $linkedIds = $locked->orders()->pluck('orders.id')->all();
+            if ($linkedIds === [] && $locked->order_id !== null) {
+                $linkedIds = [$locked->order_id];
+            }
+            $linkedOrders = Order::forFranchise($franchise->id)->whereKey($linkedIds)->withTracking()->get();
+            $awaitingCashIds = $linkedOrders->filter(fn (Order $order) => $order->fulfillment_status === 'awaiting_payment')->modelKeys();
 
             $signature = SignatureService::sign($actor, 'payment_accepted', $locked, [
                 'amount' => (string) $locked->verified_amount,
@@ -137,29 +156,28 @@ class PaymentService
                 'acceptance_signature' => $signature->signature_number,
             ]);
 
-            $franchise = Franchise::findOrFail($locked->franchise_id);
             LedgerService::settle($franchise, 'payment', (float) $locked->verified_amount, "Payment {$locked->payment_number} (".(self::METHODS[$locked->payment_method] ?? $locked->payment_method).')', $locked, $locked->payment_number, $actor->id);
 
-            $linkedOrders = $locked->orders()->get();
             foreach ($linkedOrders as $order) {
                 $order->update([
                     'finance_verified_by' => $actor->id,
                     'finance_verified_at' => now(),
                 ]);
-                if (in_array($order->delivery_status, ['pending', 'payment_verified'], true) && $order->status === 'approved') {
-                    $order->update(['delivery_status' => 'ready_for_delivery']);
-                }
             }
 
-            self::allocateOutstanding($franchise->fresh());
+            self::allocateOutstanding($franchise);
+            $readyOrders = Order::forFranchise($franchise->id)->whereKey($awaitingCashIds)->readyToDispatch()->get();
+            foreach ($readyOrders as $order) {
+                $order->update(['delivery_status' => 'ready_for_delivery']);
+            }
 
-            return [$locked->fresh(['franchise', 'orders']), $linkedOrders];
+            return [$locked->fresh(['franchise', 'orders']), $readyOrders];
         });
 
         ActivityLogger::paymentAccepted($payment, $actor->id);
 
-        foreach ($linkedOrders as $order) {
-            event(new OrderStatusChanged($order, 'approved', 'ready_for_delivery'));
+        foreach ($readyOrders as $order) {
+            DB::afterCommit(fn () => event(new OrderStatusChanged($order, $order->status, $order->delivery_status)));
             NotificationService::send(
                 OrderService::franchiseUserIds($order->franchise_id),
                 'Ready for Delivery — '.$order->order_number,
@@ -181,7 +199,7 @@ class PaymentService
             'franchise/payments/detail',
         );
 
-        if ($linkedOrders->isNotEmpty()) {
+        if ($readyOrders->isNotEmpty()) {
             NotificationService::send(
                 User::orderWatchers()->whereNotIn('id', User::activeAdministrators()->select('id'))->pluck('id')->all(),
                 'Payment Accepted — Ready for Dispatch',
@@ -193,6 +211,9 @@ class PaymentService
             );
         }
 
+        BusinessDataChanged::publish('payments', (int) $payment->franchise_id);
+        BusinessDataChanged::publish('orders', (int) $payment->franchise_id);
+
         return [$payment, $payment->franchise->fresh()];
     }
 
@@ -202,12 +223,16 @@ class PaymentService
             throw ValidationException::withMessages(['payment' => 'Payment cannot be rejected in its current status.']);
         }
 
-        $payment->update([
+        $updated = PaymentSubmission::whereKey($payment->id)->whereIn('status', ['pending', 'verified', 'info_requested'])->update([
             'status' => 'rejected',
             'rejected_by' => $actor->id,
             'rejected_at' => now(),
             'rejection_reason' => $reason,
         ]);
+        if (! $updated) {
+            throw ValidationException::withMessages(['payment' => 'Payment cannot be rejected in its current status.']);
+        }
+        $payment->refresh();
 
         ActivityLogger::paymentRejected($payment, $actor->id, $reason);
 
@@ -221,6 +246,8 @@ class PaymentService
             'franchise/payments/detail',
         );
 
+        BusinessDataChanged::publish('payments', (int) $payment->franchise_id);
+
         return $payment->fresh('franchise');
     }
 
@@ -231,13 +258,19 @@ class PaymentService
      */
     public static function allocateOutstanding(Franchise $franchise): void
     {
+        DB::transaction(function () use ($franchise) {
+            Franchise::whereKey($franchise->id)->lockForUpdate()->firstOrFail();
+            self::reconcileAllocations($franchise);
+        });
+    }
+
+    private static function reconcileAllocations(Franchise $franchise): void
+    {
         $settled = (float) AccountTransaction::where('franchise_id', $franchise->id)->sum('debit');
         // Settlements first clear any opening balance / adjustments.
         $settled -= (float) AccountTransaction::where('franchise_id', $franchise->id)
             ->whereIn('type', ['opening_balance', 'adjustment'])
             ->sum('credit');
-        $pool = max(0, round($settled, 2));
-
         $charged = AccountTransaction::where('franchise_id', $franchise->id)
             ->where('type', 'purchase')
             ->where('reference_type', Order::class)
@@ -253,10 +286,37 @@ class PaymentService
 
         $allocated = array_fill_keys($orders->pluck('id')->all(), 0.0);
         $payments = PaymentSubmission::where('franchise_id', $franchise->id)->where('status', 'accepted')->with('orders')->orderBy('accepted_at')->orderBy('id')->get();
+        $cashAllocationByPayment = [];
+
+        // Money specifically linked to a cash order covers that order first.
+        // Account credits and unlinked payments cannot release a cash shipment.
         foreach ($payments as $payment) {
-            $remaining = min($pool, (float) $payment->verified_amount);
-            foreach ($payment->orders->sortBy('id') as $linked) {
+            $remaining = (float) ($payment->verified_amount ?? $payment->amount);
+            $cashAllocationByPayment[$payment->id] = 0.0;
+            $links = $payment->orders;
+            if ($links->isEmpty() && $payment->order_id !== null) {
+                $links = $orders->where('id', $payment->order_id);
+            }
+            foreach ($links->where('payment_terms', 'cash')->sortBy('id') as $linked) {
                 if (! array_key_exists($linked->id, $allocated)) {
+                    continue;
+                }
+                $due = (float) ($charged[$linked->id] ?? $linked->received_amount ?? $linked->total_amount);
+                $part = round(min(max(0, $due - $allocated[$linked->id]), $remaining), 2);
+                $allocated[$linked->id] += $part;
+                $cashAllocationByPayment[$payment->id] += $part;
+                $remaining -= $part;
+                if ($linked->pivot !== null) {
+                    $payment->orders()->updateExistingPivot($linked->id, ['allocated_amount' => $part]);
+                }
+            }
+        }
+
+        $pool = max(0, round($settled - array_sum($cashAllocationByPayment), 2));
+        foreach ($payments as $payment) {
+            $remaining = min($pool, max(0, (float) ($payment->verified_amount ?? $payment->amount) - $cashAllocationByPayment[$payment->id]));
+            foreach ($payment->orders->sortBy('id') as $linked) {
+                if ($linked->payment_terms === 'cash' || ! array_key_exists($linked->id, $allocated)) {
                     continue;
                 }
                 $due = (float) ($charged[$linked->id] ?? $linked->received_amount ?? $linked->total_amount);
@@ -269,7 +329,9 @@ class PaymentService
         }
         foreach ($orders as $order) {
             $due = (float) ($charged[$order->id] ?? $order->received_amount ?? $order->total_amount);
-            $extra = round(min(max(0, $due - $allocated[$order->id]), $pool), 2);
+            $extra = $order->payment_terms === 'cash' && $order->delivery_status !== 'confirmed'
+                ? 0.0
+                : round(min(max(0, $due - $allocated[$order->id]), $pool), 2);
             $pool = round($pool - $extra, 2);
             $paid = round($allocated[$order->id] + $extra, 2);
             $closed = $order->delivery_status === 'confirmed' && $paid >= $due;

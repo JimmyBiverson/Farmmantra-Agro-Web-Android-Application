@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Franchise;
+use App\Models\Order;
+use App\Models\WarehouseReceiptItem;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -15,6 +17,9 @@ class BusinessResetService
     public function reset(): array
     {
         return DB::transaction(function (): array {
+            Order::whereNotNull('inventory_reserved_at')->whereNull('dispatched_at')->with('items')
+                ->orderBy('id')->lockForUpdate()->get()->each(WarehouseReceiptService::releaseReservation(...));
+
             $paymentProofs = DB::table('payment_submissions')
                 ->whereNotNull('proof_of_payment_path')
                 ->pluck('proof_of_payment_path')
@@ -40,8 +45,11 @@ class BusinessResetService
 
             $deleted = [];
             foreach ($tables as $table) {
-                $deleted[$table] = DB::table($table)->count();
-                DB::table($table)->delete();
+                $records = DB::table($table);
+                if ($table === 'stock_movements') {
+                    $records->where(fn ($query) => $query->whereNull('reference_type')->orWhere('reference_type', '!=', WarehouseReceiptItem::class));
+                }
+                $deleted[$table] = $records->delete();
             }
 
             if ($paymentProofs->isNotEmpty()) {
@@ -56,6 +64,6 @@ class BusinessResetService
                 'total_deleted' => array_sum($deleted),
                 'balances_reset' => $balancesReset,
             ];
-        });
+        }, 3);
     }
 }

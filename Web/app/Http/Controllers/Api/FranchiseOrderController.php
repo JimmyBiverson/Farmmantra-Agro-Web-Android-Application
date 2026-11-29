@@ -15,7 +15,8 @@ class FranchiseOrderController extends Controller
         $user = $request->user();
         $query = Order::forFranchise($user->franchise_id)
             ->with('items.product.category')
-            ->withCount(['acceptedPayments as payment_accepted_count']);
+            ->withCount(['acceptedPayments as payment_accepted_count'])
+            ->withTracking();
 
         if ($request->has('status')) {
             $query->where('status', $request->status);
@@ -25,7 +26,7 @@ class FranchiseOrderController extends Controller
             $query->where('delivery_status', $request->delivery_status);
         }
 
-        $orders = $query->latest()->paginate(20);
+        $orders = $query->latest()->paginate(20)->through(fn (Order $order) => $order->append(Order::TRACKING_FIELDS));
 
         return response()->json($orders);
     }
@@ -44,7 +45,7 @@ class FranchiseOrderController extends Controller
 
         return response()->json([
             'message' => 'Order placed successfully.',
-            'data' => $order,
+            'data' => $order->append(Order::TRACKING_FIELDS),
         ], 201);
     }
 
@@ -60,13 +61,16 @@ class FranchiseOrderController extends Controller
         $order->load([
             'items.product.category',
             'stockReceipt.items.product',
+            'orderedByUser:id,name',
             'approvedByUser:id,name',
             'dispatchedByUser:id,name',
+            'arrivalReportedByUser:id,name',
+            'deliveryConfirmedByUser:id,name',
             'signatures',
             'payments' => fn ($q) => $q->where('status', 'accepted')->latest('accepted_at'),
         ]);
 
-        return response()->json(['data' => $order]);
+        return response()->json(['data' => $order->append(Order::TRACKING_FIELDS)]);
     }
 
     /**
@@ -105,7 +109,7 @@ class FranchiseOrderController extends Controller
 
         return response()->json([
             'message' => 'Delivery accepted. Your stock and account have been updated.',
-            'data' => $order->fresh(['franchise', 'items.product.category', 'stockReceipt.items.product']),
+            'data' => $order->fresh(['franchise', 'items.product.category', 'stockReceipt.items.product'])->append(Order::TRACKING_FIELDS),
         ]);
     }
 }

@@ -48,9 +48,11 @@ class AppServiceProvider extends ServiceProvider
                 }
             }
 
-            foreach (['site_logo', 'site_favicon', 'app_icon'] as $assetKey) {
-                $site[$assetKey.'_url'] ??= asset('images/farmmantra-icon.png');
-            }
+            $site['site_logo_is_wordmark'] = ! isset($site['site_logo_url']);
+            $site['site_logo_url'] ??= asset('images/farmmantra-wordmark.png');
+            $site['site_favicon_url'] ??= asset('images/farmmantra-icon.png');
+            $site['app_icon_url'] ??= asset('images/farmmantra-icon.png');
+            $site['og_image_url'] ??= asset('images/farmmantra-share.png');
             $view->with('site', $site);
 
             try {
@@ -71,7 +73,7 @@ class AppServiceProvider extends ServiceProvider
                 try {
                     $nOrders = $showBadges ? Order::where('status', 'pending')->count() : 0;
                     $nPayments = $showBadges ? PaymentSubmission::where('status', 'pending')->count() : 0;
-                    $nLowStock = $showBadges ? WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level')->count() : 0;
+                    $nLowStock = $showBadges ? WarehouseInventory::lowStock()->count() : 0;
                     $nPendingTotal = $showBadges ? PaymentSubmission::where('status', 'pending')->sum('amount') : 0;
                     $fid = $user->franchise_id;
                     $nMyOrders = $fid ? Order::where('franchise_id', $fid)->where('status', 'pending')->count() : 0;

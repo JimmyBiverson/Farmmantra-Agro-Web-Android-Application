@@ -14,6 +14,14 @@ class SiteBrandingTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_sign_in_uses_the_supplied_default_logo_and_share_artwork(): void
+    {
+        $this->get('/login')
+            ->assertOk()
+            ->assertSee(asset('images/farmmantra-wordmark.png'), false)
+            ->assertSee('property="og:image" content="'.asset('images/farmmantra-share.png').'"', false);
+    }
+
     public function test_admin_branding_files_are_served_and_rendered_everywhere(): void
     {
         Storage::fake('public');
@@ -50,7 +58,8 @@ class SiteBrandingTest extends TestCase
         $this->get('/login')
             ->assertOk()
             ->assertSee(route('site.asset', ['path' => $favicon]), false)
-            ->assertSee(route('site.asset', ['path' => $logo]), false);
+            ->assertSee(route('site.asset', ['path' => $logo]), false)
+            ->assertSee(route('site.asset', ['path' => $social]), false);
 
         cache()->forget('site_settings');
         $this->actingAs($admin)->get(route('web.dashboard'))

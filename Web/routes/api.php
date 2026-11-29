@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\StaffOrderController;
 use App\Http\Controllers\Api\StockMovementController;
 use App\Http\Controllers\Api\StockReceiptController;
 use App\Http\Controllers\Api\SupportTicketController;
+use App\Http\Controllers\Api\WarehouseReceiptController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -172,6 +173,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/orders/{order}/mark-delivered', [StaffOrderController::class, 'markDelivered']);
             Route::post('/orders/{order}/decline-delivery', [StaffOrderController::class, 'declineDelivery']);
             Route::post('/warehouse-stock', [StaffInventoryController::class, 'updateWarehouseStock']);
+            Route::get('/warehouse-receipts', [WarehouseReceiptController::class, 'index']);
+            Route::post('/warehouse-receipts', [WarehouseReceiptController::class, 'store']);
+            Route::get('/warehouse-receipts/{warehouseReceipt}', [WarehouseReceiptController::class, 'show'])->whereNumber('warehouseReceipt');
         });
     });
 

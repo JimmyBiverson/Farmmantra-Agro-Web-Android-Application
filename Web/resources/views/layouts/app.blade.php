@@ -20,19 +20,9 @@
     <meta property="og:description" content="{{ $site['site_tagline'] ?? 'Agro Chemicals Limited' }}">
     <meta property="og:type" content="website">
     <meta property="og:url" content="{{ url()->current() }}">
-    @if(!empty($site['og_image_url']))
-    <meta property="og:image" content="{{ $site['og_image_url'] }}">
-    @elseif(!empty($site['site_logo_url']))
-    <meta property="og:image" content="{{ $site['site_logo_url'] }}">
-    @endif
-    <meta name="twitter:card" content="summary_large_image">
+    @include('partials.share-image')
     <meta name="twitter:title" content="@yield('title', 'Dashboard') - {{ $site['site_name'] ?? 'Farmmantra' }}">
     <meta name="twitter:description" content="{{ $site['site_tagline'] ?? 'Agro Chemicals Limited' }}">
-    @if(!empty($site['og_image_url']))
-    <meta name="twitter:image" content="{{ $site['og_image_url'] }}">
-    @elseif(!empty($site['site_logo_url']))
-    <meta name="twitter:image" content="{{ $site['site_logo_url'] }}">
-    @endif
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">

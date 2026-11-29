@@ -104,6 +104,7 @@ export function initializeWorkspace() {
     new MutationObserver(renderCharts).observe(document.documentElement, {attributes:true,attributeFilter:['class']});
     document.getElementById('fm-refresh-dashboard')?.addEventListener('click',refreshDashboard);
     window.addEventListener('farmmantra-notification',refreshDashboard);
+    window.addEventListener('farmmantra-business-data',refreshDashboard);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDashboard();});
     setInterval(refreshDashboard,20000);
 }

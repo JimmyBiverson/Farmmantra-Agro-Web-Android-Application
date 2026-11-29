@@ -65,7 +65,7 @@
                         <th style="text-align:right">Actions</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody data-business-list="orders payments stock">
                 @forelse($orders as $o)
                     <tr class="{{ $o->is_dispatch_overdue ? 'fm-overdue' : '' }}">
                         <td>
@@ -81,18 +81,10 @@
                         <td class="num" style="color:var(--text-primary); font-weight:600">UGX {{ number_format($o->total_amount) }}</td>
                         <td><span class="badge {{ $o->payment_terms === 'cash' ? 'badge-warning' : 'badge-primary' }}">{{ ucfirst($o->payment_terms ?? 'credit') }}</span></td>
                         <td>
-                            @php
-                                $label = match (true) {
-                                    $o->status === 'declined' => ['Declined', 'badge-danger'],
-                                    $o->status === 'pending' => ['Pending', 'badge-warning'],
-                                    $o->delivery_status === 'confirmed' => ['Received by franchise', 'badge-success'],
-                                    $o->delivery_status === 'delivered' => ['Arrived — awaiting acceptance', 'badge-info'],
-                                    $o->delivery_status === 'out_for_delivery' => ['Dispatched', 'badge-info'],
-                                    $o->delivery_status === 'ready_for_delivery' => ['Paid — ready to dispatch', 'badge-primary'],
-                                    default => ['Approved', 'badge-primary'],
-                                };
-                            @endphp
-                            <span class="badge {{ $label[1] }}">{{ $label[0] }}</span>
+                            @include('partials.order-tracking-status', ['order' => $o])
+                            @if($o->dispatch_blocker)
+                                <div class="fm-muted">UGX {{ number_format($o->cash_payment_remaining, 2) }} still needs acceptance.</div>
+                            @endif
                             @if($o->dispatch_means)
                             <div class="fm-muted">By {{ \App\Models\Order::DISPATCH_MEANS[$o->dispatch_means] ?? $o->dispatch_means }}{{ $o->dispatch_vehicle ? ' · '.$o->dispatch_vehicle : '' }}</div>
                             @endif
@@ -113,7 +105,7 @@
                         <td style="text-align:right">
                             <div class="fm-row fm-actions" style="justify-content:flex-end">
                                 <a href="{{ route('web.print', ['type' => 'order', 'id' => $o->id]) }}" target="_blank" class="fm-btn fm-btn-ghost fm-btn-sm" title="Print"><i class="fas fa-print"></i></a>
-                                @if($canManage && $o->status === 'pending')
+                                @if($canManage && $o->status === 'pending' && in_array($o->review_stage, [null, 'warehouse'], true))
                                 <details>
                                     <summary class="fm-btn fm-btn-success fm-btn-sm"><i class="fas fa-check"></i> Accept</summary>
                                     <form class="fm-pop fm-stack" method="POST" action="{{ route('web.ops.orders.approve', $o) }}">
@@ -132,7 +124,7 @@
                                         <button class="fm-btn fm-btn-danger" type="submit">Decline order</button>
                                     </form>
                                 </details>
-                                @elseif($canManage && $o->status === 'approved' && ! in_array($o->delivery_status, ['out_for_delivery', 'delivered', 'confirmed']))
+                                @elseif($canManage && $o->can_dispatch)
                                 <details>
                                     <summary class="fm-btn fm-btn-sm"><i class="fas fa-truck"></i> Dispatch</summary>
                                     <form class="fm-pop fm-stack" method="POST" action="{{ route('web.ops.orders.dispatch', $o) }}">
@@ -141,7 +133,14 @@
                                         <ul>
                                             @foreach($o->items as $item)
                                                 @if(($item->adjusted_quantity ?? $item->quantity) > 0)
-                                                    <li>{{ $item->product?->name }} × {{ $item->adjusted_quantity ?? $item->quantity }} · Batch {{ $item->product?->batch_number ?? 'unrecorded' }} · Expiry {{ $item->product?->expires_at ?? 'unrecorded' }}</li>
+                                                    <li>
+                                                        {{ $item->product?->name }} × {{ $item->adjusted_quantity ?? $item->quantity }}
+                                                        @forelse($item->dispatch_lot['lots'] ?? [] as $lot)
+                                                            <div class="fm-muted">{{ $lot['quantity'] }} · Batch {{ $lot['batch'] ?? 'unrecorded' }} · Expiry {{ $lot['expiry'] ?? 'unrecorded' }}</div>
+                                                        @empty
+                                                            <div class="fm-muted">Batch {{ $item->product?->batch_number ?? 'unrecorded' }} · Expiry {{ $item->product?->expires_at ?? 'unrecorded' }}</div>
+                                                        @endforelse
+                                                    </li>
                                                 @endif
                                             @endforeach
                                         </ul>
@@ -152,9 +151,6 @@
                                         </div>
                                         <div><label class="fm-label">Vehicle / bus company / reg. no.</label><input class="fm-input" name="dispatch_vehicle" maxlength="100"></div>
                                         <div><label class="fm-label">Remarks</label><textarea class="fm-textarea" name="dispatch_remarks" maxlength="1000" style="min-height:4rem"></textarea></div>
-                                        @if($o->payment_terms === 'cash' && ! $o->payment_accepted_count && $o->delivery_status !== 'ready_for_delivery')
-                                        <p class="fm-err">Cash order: Finance must accept payment before dispatch.</p>
-                                        @endif
                                         <button class="fm-btn" type="submit">Confirm dispatch</button>
                                     </form>
                                 </details>

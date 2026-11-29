@@ -34,9 +34,11 @@ use App\Models\User;
 use App\Models\WarehouseInventory;
 use App\Services\ActivityLogger;
 use App\Services\BusinessResetService;
+use App\Services\LedgerService;
 use App\Services\OrderService;
 use App\Services\PaymentService;
 use App\Services\SaleService;
+use App\Services\WarehouseReceiptService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -127,7 +129,7 @@ class WebController extends Controller
                 ->pluck('amount', 'payment_day');
             $overdue = Order::where('received_at', '<', $now->copy()->subDays(15))
                 ->whereRaw('COALESCE(received_amount, total_amount) > amount_paid');
-            $lowStock = WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level');
+            $lowStock = WarehouseInventory::lowStock();
             $overdueDispatch = Order::dispatchOverdue();
             $pendingInvoices = Order::whereNotNull('closed_at')->whereNull('efris_reference');
             $monthlyRequests = OperationRequest::whereBetween('entry_date', [$monthStart->toDateString(), $monthEnd->toDateString()]);
@@ -159,7 +161,7 @@ class WebController extends Controller
                     ->sum(DB::raw('warehouse_inventories.quantity * products.standard_price')),
             ];
             $dashboard['priority_alerts'] = [
-                'low-stock' => $this->dashboardAlert($lowStock, 'updated_at', ['quantity', 'reorder_level']),
+                'low-stock' => $this->dashboardAlert($lowStock, 'updated_at', ['quantity', 'reserved_quantity', 'reorder_level']),
                 'overdue-dispatch' => $this->dashboardAlert($overdueDispatch, 'created_at'),
                 'overdue-payment' => $this->dashboardAlert($overdue, 'received_at', ['amount_paid', 'received_amount', 'total_amount']),
                 'efris' => $this->dashboardAlert($pendingInvoices, 'closed_at'),
@@ -181,7 +183,7 @@ class WebController extends Controller
                 'awaiting_dispatch' => Order::where('status', 'approved')->whereNull('dispatched_at')->whereNotIn('delivery_status', ['out_for_delivery', 'delivered', 'confirmed'])->count(),
                 'declined_orders_this_month' => Order::where('status', 'declined')->whereMonth('created_at', $now->month)->whereYear('created_at', $now->year)->count(),
                 'total_orders_value_this_month' => Order::whereMonth('created_at', $now->month)->whereYear('created_at', $now->year)->sum('total_amount'),
-                'low_stock_products' => WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level')->count(),
+                'low_stock_products' => WarehouseInventory::lowStock()->count(),
                 'total_warehouse_value' => WarehouseInventory::join('products', 'products.id', '=', 'warehouse_inventories.product_id')
                     ->sum(DB::raw('warehouse_inventories.quantity * products.standard_price')),
                 'active_franchises' => Franchise::where('is_active', true)->count(),
@@ -200,10 +202,11 @@ class WebController extends Controller
                 'total_outstanding' => Franchise::where('account_balance', '>', 0)->sum('account_balance'),
                 'total_collected_ytd' => PaymentSubmission::where('status', 'accepted')->whereYear('accepted_at', $now->year)->sum('verified_amount'),
             ];
-            $dashboard['outstanding_by_franchise'] = Franchise::where('account_balance', '>', 0)->select('id', 'name', 'code', 'account_balance', 'credit_limit')->orderByDesc('account_balance')->get()->map(fn ($f) => ['id' => $f->id, 'name' => $f->name, 'code' => $f->code, 'balance' => $f->account_balance, 'credit_limit' => $f->credit_limit, 'utilization' => $f->credit_limit > 0 ? round(($f->account_balance / $f->credit_limit) * 100, 1) : 0]);
+            $dashboard['outstanding_by_franchise'] = LedgerService::creditRiskEntries();
             $dashboard['recent_pending'] = PaymentSubmission::where('status', 'pending')->with('franchise:id,name,code')->latest('submitted_at')->limit(10)->get();
         } elseif ($role === 'Franchise Partner') {
             $franchiseId = $user->franchise_id;
+            $creditPosition = $user->franchise ? LedgerService::creditPosition($user->franchise) : [];
             $dashboard['summary'] = [
                 'total_sales_this_month' => Sale::where('franchise_id', $franchiseId)->whereMonth('sale_date', $now->month)->whereYear('sale_date', $now->year)->sum('final_amount'),
                 'total_sales_ytd' => Sale::where('franchise_id', $franchiseId)->whereYear('sale_date', $now->year)->sum('final_amount'),
@@ -215,7 +218,9 @@ class WebController extends Controller
                 'pending_payments' => PaymentSubmission::where('franchise_id', $franchiseId)->where('status', 'pending')->count(),
                 'outstanding_balance' => $user->franchise?->account_balance ?? 0,
                 'credit_limit' => $user->franchise?->credit_limit ?? 0,
-                'credit_used_percentage' => $user->franchise?->credit_limit > 0 ? round(($user->franchise->account_balance / $user->franchise->credit_limit) * 100, 1) : 0,
+                'credit_used_percentage' => $creditPosition['credit_used_percentage'] ?? 0,
+                'available_credit' => $creditPosition['available_credit'] ?? null,
+                'committed_credit' => $creditPosition['committed_credit'] ?? 0,
                 'low_stock_items' => FranchiseInventory::where('franchise_id', $franchiseId)->whereColumn('quantity', '<=', 'reorder_level')->count(),
             ];
             $dashboard['sales_by_category'] = DB::table('sale_items')->join('sales', 'sales.id', '=', 'sale_items.sale_id')->join('products', 'products.id', '=', 'sale_items.product_id')->join('categories', 'categories.id', '=', 'products.category_id')->where('sales.franchise_id', $franchiseId)->whereMonth('sales.sale_date', $now->month)->whereYear('sales.sale_date', $now->year)->select('categories.name as category_name', DB::raw('SUM(sale_items.subtotal) as total_sales'), DB::raw('SUM(sale_items.quantity) as total_qty'))->groupBy('categories.name')->orderByDesc('total_sales')->get();
@@ -296,6 +301,7 @@ class WebController extends Controller
     public function adminOrders(Request $request)
     {
         $orders = Order::with(['franchise:id,name,code', 'items.product:id,name', 'orderedByUser:id,name'])
+            ->withTracking()
             ->when($request->filled('search'), fn ($query) => $query->where('order_number', $request->string('search')->toString()))
             ->when($request->filled('status'), fn ($query) => $query->where('status', $request->string('status')->toString()))
             ->latest()
@@ -312,7 +318,7 @@ class WebController extends Controller
 
     public function adminPayments()
     {
-        $payments = PaymentSubmission::with('franchise:id,name,code')
+        $payments = PaymentSubmission::with('franchise:id,name,code', 'orders:id,order_number')
             ->latest('submitted_at')
             ->paginate(20);
         $summary = [
@@ -858,7 +864,7 @@ class WebController extends Controller
     // ── Finance Pages ────────────────────────────────────────
     public function financePayments()
     {
-        $payments = PaymentSubmission::with('franchise')->latest('submitted_at')->paginate(20);
+        $payments = PaymentSubmission::with('franchise', 'orders:id,order_number')->latest('submitted_at')->paginate(20);
 
         return view('finance.payments', compact('payments'));
     }
@@ -923,9 +929,11 @@ class WebController extends Controller
     // ── Franchise Pages ──────────────────────────────────────
     public function franchiseOrders()
     {
-        $orders = Order::forFranchise(auth()->user()->franchise_id)->with('items.product')->latest()->paginate(20);
+        $franchise = auth()->user()->franchise;
+        $orders = Order::forFranchise(auth()->user()->franchise_id)->with('items.product')->withTracking()->latest()->paginate(20);
+        $creditPosition = $franchise ? LedgerService::creditPosition($franchise) : null;
 
-        return view('franchise.orders', compact('orders'));
+        return view('franchise.orders', compact('orders', 'creditPosition'));
     }
 
     public function franchiseSales()
@@ -942,11 +950,18 @@ class WebController extends Controller
         return view('franchise.inventory', compact('inventory'));
     }
 
-    public function franchisePayments()
+    public function franchisePayments(Request $request)
     {
-        $payments = PaymentSubmission::where('franchise_id', auth()->user()->franchise_id)->latest('submitted_at')->paginate(20);
+        $franchiseId = $request->user()->franchise_id;
+        $payments = PaymentSubmission::where('franchise_id', $franchiseId)->with('orders:id,order_number')->latest('submitted_at')->paginate(20);
+        $payableOrders = Order::forFranchise($franchiseId)
+            ->whereIn('status', ['approved', 'delivered'])
+            ->withTracking()->latest()->get()->filter(fn (Order $order) => (
+                $order->fulfillment_status === 'awaiting_payment' ? $order->cash_payment_remaining : $order->balance_due
+            ) > 0);
+        $selectedOrder = $payableOrders->firstWhere('id', $request->integer('order_id'));
 
-        return view('franchise.payments', compact('payments'));
+        return view('franchise.payments', compact('payments', 'payableOrders', 'selectedOrder'));
     }
 
     public function franchiseChat()
@@ -1027,6 +1042,8 @@ class WebController extends Controller
             'tax_rate' => 'nullable|numeric|min:0',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'images.*' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+            'initial_stock' => 'nullable|numeric|min:0|max:0',
+            'reorder_level' => 'nullable|numeric|decimal:0,2|min:0|max:999999999',
         ]);
         $data = $request->only('name', 'sku', 'category_id', 'unit_of_measure', 'selling_price', 'standard_price', 'packaging_details', 'description', 'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient');
         $data['farmer_price'] = $request->filled('farmer_price') ? $request->farmer_price : $request->selling_price;
@@ -1070,18 +1087,12 @@ class WebController extends Controller
             }
         }
 
-        // Create or update warehouse inventory record
-        $initialStock = (float) ($request->input('initial_stock', 0));
-        $reorderLevel = (float) ($request->input('reorder_level', 0));
-        WarehouseInventory::updateOrCreate(
-            ['product_id' => $product->id],
-            [
-                'quantity' => $initialStock,
-                'reserved_quantity' => 0,
-                'reorder_level' => $reorderLevel,
-                'last_restocked_at' => $initialStock > 0 ? now() : null,
-            ]
-        );
+        WarehouseInventory::create([
+            'product_id' => $product->id,
+            'quantity' => 0,
+            'reserved_quantity' => 0,
+            'reorder_level' => $request->input('reorder_level') ?? 0,
+        ]);
 
         return redirect()->route('web.admin.products')->with('success', 'Product created successfully!');
     }
@@ -1131,6 +1142,8 @@ class WebController extends Controller
             'is_active' => 'nullable|boolean',
             'delete_images' => 'nullable|array',
             'delete_images.*' => 'integer|exists:product_images,id',
+            'warehouse_qty' => 'prohibited',
+            'reorder_level' => 'nullable|numeric|decimal:0,2|min:0|max:999999999',
         ]);
         $product = Product::findOrFail($request->id);
         $data = $request->only('name', 'sku', 'category_id', 'unit_of_measure', 'selling_price', 'standard_price', 'packaging_details', 'description', 'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient');
@@ -1193,17 +1206,7 @@ class WebController extends Controller
             }
         }
 
-        // Update warehouse inventory if admin supplied a new quantity
-        if ($request->filled('warehouse_qty')) {
-            WarehouseInventory::updateOrCreate(
-                ['product_id' => $product->id],
-                [
-                    'quantity' => (float) $request->input('warehouse_qty'),
-                    'reorder_level' => (float) ($request->input('reorder_level', 0)),
-                    'last_restocked_at' => now(),
-                ]
-            );
-        } elseif ($request->filled('reorder_level')) {
+        if ($request->filled('reorder_level')) {
             WarehouseInventory::updateOrCreate(
                 ['product_id' => $product->id],
                 ['reorder_level' => (float) $request->input('reorder_level')]
@@ -1340,16 +1343,7 @@ class WebController extends Controller
     {
         $payment = PaymentSubmission::findOrFail($id);
 
-        // Web flow verifies the full submitted amount and accepts in one step;
-        // both steps are recorded and the acceptance is digitally signed.
-        return $this->attempt(function () use ($payment, $request) {
-            if ($payment->status === 'pending') {
-                PaymentService::verify($payment, $request->user(), (float) $payment->amount, $request->input('finance_notes'));
-            }
-            [$accepted] = PaymentService::accept($payment->fresh(), $request->user());
-
-            return $accepted;
-        }, fn ($p) => "Payment {$p->payment_number} accepted (signature {$p->acceptance_signature}). Franchise balance updated.");
+        return $this->verifyAndAcceptPayment($request, $payment);
     }
 
     public function adminRejectPayment(Request $request, $id)
@@ -1547,11 +1541,17 @@ class WebController extends Controller
     {
         $payment = PaymentSubmission::findOrFail($id);
 
-        // Web flow verifies the full submitted amount and accepts in one step;
-        // both steps are recorded and the acceptance is digitally signed.
+        return $this->verifyAndAcceptPayment($request, $payment);
+    }
+
+    private function verifyAndAcceptPayment(Request $request, PaymentSubmission $payment): mixed
+    {
+        $request->validate(['verified_amount' => 'nullable|numeric|min:0|max:'.$payment->amount]);
+
         return $this->attempt(function () use ($payment, $request) {
             if ($payment->status === 'pending') {
-                PaymentService::verify($payment, $request->user(), (float) $payment->amount, $request->input('finance_notes'));
+                $amount = (float) ($request->input('verified_amount') ?? $payment->amount);
+                PaymentService::verify($payment, $request->user(), $amount, $request->input('finance_notes'));
             }
             [$accepted] = PaymentService::accept($payment->fresh(), $request->user());
 
@@ -1745,39 +1745,16 @@ class WebController extends Controller
     }
 
     // ── Staff: Stock Update ──────────────────────────────────
-    public function staffUpdateWarehouseStock(Request $request)
+    public function staffUpdateWarehouseStock(Request $request, WarehouseReceiptService $service)
     {
-        $request->validate([
+        $data = $request->validate([
             'product_id' => 'required|exists:products,id',
-            'quantity' => 'required|numeric|min:0',
-            'reorder_level' => 'nullable|numeric|min:0',
+            'quantity' => 'required|numeric|decimal:0,2|min:0|max:999999999',
+            'reorder_level' => 'nullable|numeric|decimal:0,2|min:0|max:999999999',
+            'reason' => 'nullable|string|max:1000',
         ]);
 
-        $existing = WarehouseInventory::where('product_id', $request->product_id)->first();
-        $previousQuantity = $existing?->quantity ?? 0;
-        $quantityChange = $request->quantity - $previousQuantity;
-
-        $inventory = WarehouseInventory::updateOrCreate(
-            ['product_id' => $request->product_id],
-            [
-                'quantity' => $request->quantity,
-                'reorder_level' => $request->reorder_level ?? 0,
-                'last_restocked_at' => now(),
-            ]
-        );
-
-        if ($quantityChange != 0) {
-            StockMovement::log(
-                $quantityChange > 0 ? 'warehouse_in' : 'adjustment',
-                $request->product_id,
-                $quantityChange,
-                0,
-                WarehouseInventory::class,
-                $inventory->id,
-                'Manual stock update by staff',
-                auth()->id()
-            );
-        }
+        $service->adjust($request->user(), (int) $data['product_id'], (float) $data['quantity'], isset($data['reorder_level']) ? (float) $data['reorder_level'] : null, $data['reason'] ?? null);
 
         return back()->with('success', 'Warehouse stock updated successfully!');
     }
@@ -1866,6 +1843,7 @@ class WebController extends Controller
             'payment_method' => 'required|in:'.implode(',', array_keys(PaymentService::METHODS)),
             'transaction_reference' => 'required|string|max:100',
             'bank_name' => 'nullable|string|max:100',
+            'order_id' => 'nullable|integer|exists:orders,id',
             'order_ids' => 'nullable|array',
             'order_ids.*' => 'exists:orders,id',
             'proof_of_payment' => 'nullable|file|mimes:jpeg,png,jpg,webp,pdf|max:5120',

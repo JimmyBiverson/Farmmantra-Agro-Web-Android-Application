@@ -150,10 +150,16 @@ class NovemberRequirementsTest extends TestCase
         $this->assertEquals(100, WarehouseInventory::first()->quantity);
         $this->login('warehouse');
         $this->postJson("/api/v1/staff/orders/$order->id/approve", ['expected_delivery_date' => now()->addDays(3)->toDateString()])->assertOk();
-        $this->assertEquals(90, WarehouseInventory::first()->quantity);
+        $this->assertEquals(100, WarehouseInventory::first()->quantity);
+        $this->assertEquals(10, WarehouseInventory::first()->reserved_quantity);
         $this->assertCount(2, $order->fresh()->review_history);
         $this->getJson('/api/v1/operations/dashboard')->assertOk()
-            ->assertJsonPath('data.stock_out_today', 10)->assertJsonPath('data.ready_to_dispatch', 1);
+            ->assertJsonPath('data.stock_out_today', 0)->assertJsonPath('data.ready_to_dispatch', 1);
+        $this->postJson("/api/v1/staff/orders/$order->id/dispatch", ['dispatch_means' => 'truck'])->assertOk();
+        $this->assertEquals(90, WarehouseInventory::first()->quantity);
+        $this->assertEquals(0, WarehouseInventory::first()->reserved_quantity);
+        $this->getJson('/api/v1/operations/dashboard')->assertOk()
+            ->assertJsonPath('data.stock_out_today', 10)->assertJsonPath('data.ready_to_dispatch', 0);
     }
 
     public function test_funding_is_admin_approved_then_finance_paid_with_owner_scope(): void
@@ -338,8 +344,8 @@ class NovemberRequirementsTest extends TestCase
         foreach (['admin', 'franchise'] as $role) {
             $titles = $this->actors[$role]->notifications()->get()->pluck('data.title');
             $this->assertContains('Dispatched — '.$order->order_number, $titles);
-            $this->assertContains('Delivered — '.$order->order_number, $titles);
-            $this->assertSame(1, $titles->filter(fn ($title) => $title === 'Delivered — '.$order->order_number)->count());
+            $this->assertContains('Arrived — '.$order->order_number, $titles);
+            $this->assertSame(1, $titles->filter(fn ($title) => $title === 'Arrived — '.$order->order_number)->count());
         }
 
         $this->login('franchise');

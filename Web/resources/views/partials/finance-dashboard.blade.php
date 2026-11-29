@@ -29,24 +29,35 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
     <div class="card-full">
-        <div class="card-header"><h3 class="text-sm font-bold" style="color:var(--text-primary)">Outstanding by Franchise</h3></div>
-        <div class="card-body p-0">
+        <div class="card-header"><h3 class="text-sm font-bold" style="color:var(--text-primary)">Franchise credit risk</h3></div>
+        <div class="card-body p-0 overflow-x-auto">
             <table class="w-full table-dark">
                 <thead><tr class="border-b" style="border-color:var(--border-color)">
-                    <th class="px-4 py-3 text-left">Franchise</th><th class="px-4 py-3 text-right">Balance</th><th class="px-4 py-3 text-right">Credit Limit</th><th class="px-4 py-3 text-right">Used %</th>
+                    <th class="px-4 py-3 text-left">Franchise</th>
+                    <th class="px-4 py-3 text-right">Balance</th>
+                    <th class="px-4 py-3 text-right">Open credit orders</th>
+                    <th class="px-4 py-3 text-right">Credit exposure</th>
+                    <th class="px-4 py-3 text-right">Available credit</th>
                 </tr></thead>
                 <tbody>
                     @forelse($d['outstanding_by_franchise'] ?? [] as $f)
                     <tr class="border-b" style="border-color:var(--border-color)">
                         <td class="px-4 py-3 text-sm font-semibold" style="color:var(--text-primary)">{{ $f['name'] }}</td>
-                        <td class="px-4 py-3 text-sm text-red-500 font-bold text-right">UGX {{ number_format($f['balance']) }}</td>
-                        <td class="px-4 py-3 text-sm text-right" style="color:var(--text-secondary)">UGX {{ number_format($f['credit_limit']) }}</td>
-                        <td class="px-4 py-3 text-sm text-right">
-                            <span class="font-bold {{ $f['utilization'] > 80 ? 'text-red-500' : '' }}" style="{{ $f['utilization'] <= 80 ? 'color:var(--text-primary)' : '' }}">{{ $f['utilization'] }}%</span>
+                        <td class="px-4 py-3 text-sm text-right whitespace-nowrap" style="color:var(--text-primary)">
+                            UGX {{ number_format($f['balance']) }}
+                            @if($f['overdue_amount'] > 0)<div class="text-xs text-red-500">UGX {{ number_format($f['overdue_amount']) }} overdue</div>@endif
+                        </td>
+                        <td class="px-4 py-3 text-sm text-right whitespace-nowrap" style="color:var(--text-secondary)">UGX {{ number_format($f['committed_credit']) }}</td>
+                        <td class="px-4 py-3 text-sm text-right whitespace-nowrap" style="color:var(--text-primary)">
+                            UGX {{ number_format($f['credit_exposure']) }}
+                            @if($f['credit_limit'] > 0)<div class="text-xs {{ $f['utilization'] > 80 ? 'text-red-500' : '' }}">{{ $f['utilization'] }}% of limit</div>@endif
+                        </td>
+                        <td class="px-4 py-3 text-sm text-right whitespace-nowrap" style="color:var(--text-secondary)">
+                            {{ $f['available_credit'] !== null ? 'UGX '.number_format($f['available_credit']) : '—' }}
                         </td>
                     </tr>
                     @empty
-                    <tr><td colspan="4" class="px-4 py-6 text-center text-sm" style="color:var(--text-muted)">No outstanding balances</td></tr>
+                    <tr><td colspan="5" class="px-4 py-6 text-center text-sm" style="color:var(--text-muted)">No open credit balances</td></tr>
                     @endforelse
                 </tbody>
             </table>

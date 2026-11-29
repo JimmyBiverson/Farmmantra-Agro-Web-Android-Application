@@ -40,7 +40,7 @@ class FcmService
      *
      * @param  array<string,mixed>  $data  Flat key/value payload (deep-link route included).
      */
-    public function send(string $token, string $title, string $body, array $data = []): bool
+    public function send(string $token, string $title, string $body, array $data = [], bool $quiet = false): bool
     {
         if ($this->disabled) {
             Log::debug('FCM disabled (no credentials) — would push', [
@@ -67,11 +67,11 @@ class FcmService
                     ], static fn ($value) => $value !== null),
                 ),
                 'android' => [
-                    'priority' => 'HIGH',
+                    'priority' => $quiet ? 'NORMAL' : 'HIGH',
                     'ttl' => '540s',
                 ],
                 'webpush' => [
-                    'headers' => ['Urgency' => 'high', 'TTL' => '540'],
+                    'headers' => ['Urgency' => $quiet ? 'normal' : 'high', 'TTL' => '540'],
                 ],
             ];
 

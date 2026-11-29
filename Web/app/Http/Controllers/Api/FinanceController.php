@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\BusinessDataChanged;
 use App\Http\Controllers\Controller;
 use App\Models\PaymentSubmission;
 use App\Models\User;
@@ -74,16 +75,15 @@ class FinanceController extends Controller
     {
         $request->validate(['info_request_note' => 'required|string']);
 
-        if (! in_array($paymentSubmission->status, ['pending', 'verified'])) {
-            return response()->json(['message' => 'Payment cannot be requested for information in its current status.'], 422);
-        }
-
-        $paymentSubmission->update([
+        $updated = PaymentSubmission::whereKey($paymentSubmission->id)->whereIn('status', ['pending', 'verified'])->update([
             'status' => 'info_requested',
             'info_requested_by' => $request->user()->id,
             'info_requested_at' => now(),
             'info_request_note' => $request->info_request_note,
         ]);
+        if (! $updated) {
+            return response()->json(['message' => 'Payment cannot be requested for information in its current status.'], 422);
+        }
 
         $franchiseUser = User::where('franchise_id', $paymentSubmission->franchise_id)
             ->whereHas('role', fn ($q) => $q->where('name', 'Franchise Partner'))
@@ -99,6 +99,7 @@ class FinanceController extends Controller
             $paymentSubmission->id,
             'franchise/payments/detail',
         );
+        BusinessDataChanged::publish('payments', (int) $paymentSubmission->franchise_id);
 
         return response()->json([
             'message' => 'Information requested from the franchise partner.',

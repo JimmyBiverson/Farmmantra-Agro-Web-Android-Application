@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\PaymentSubmission;
 use App\Models\Sale;
 use App\Models\SalesTarget;
+use App\Services\LedgerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,7 @@ class FranchiseDashboardController extends Controller
     {
         $user = $request->user();
         $franchiseId = $user->franchise_id;
+        $creditPosition = $user->franchise ? LedgerService::creditPosition($user->franchise) : [];
         $now = now();
 
         $monthSales = Sale::where('franchise_id', $franchiseId)
@@ -57,9 +59,10 @@ class FranchiseDashboardController extends Controller
                     ->count(),
                 'outstanding_balance' => $user->franchise?->account_balance ?? 0,
                 'credit_limit' => $user->franchise?->credit_limit ?? 0,
-                'credit_used_percentage' => $user->franchise?->credit_limit > 0
-                    ? round(($user->franchise->account_balance / $user->franchise->credit_limit) * 100, 1)
-                    : 0,
+                'credit_used_percentage' => $creditPosition['credit_used_percentage'] ?? 0,
+                'committed_credit' => $creditPosition['committed_credit'] ?? 0,
+                'credit_exposure' => $creditPosition['credit_exposure'] ?? 0,
+                'available_credit' => $creditPosition['available_credit'] ?? null,
                 'low_stock_items' => FranchiseInventory::where('franchise_id', $franchiseId)
                     ->whereColumn('quantity', '<=', 'reorder_level')
                     ->count(),

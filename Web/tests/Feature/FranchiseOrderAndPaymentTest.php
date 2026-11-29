@@ -158,6 +158,88 @@ class FranchiseOrderAndPaymentTest extends TestCase
 
         $response->assertStatus(201);
         $this->assertEquals(0.00, $this->franchise->fresh()->account_balance);
+        $this->postJson('/api/franchise/orders', [
+            'items' => [['product_id' => $this->product->id, 'quantity' => 11]],
+        ])->assertUnprocessable()->assertJsonValidationErrors('order');
+        $this->postJson('/api/franchise/orders', [
+            'payment_terms' => 'cash',
+            'items' => [['product_id' => $this->product->id, 'quantity' => 11]],
+        ])->assertCreated();
+
+        $this->getJson('/api/v1/operations/dashboard')->assertOk()
+            ->assertJsonPath('data.committed_credit', 500000)
+            ->assertJsonPath('data.available_credit', 500000);
+
+        Sanctum::actingAs($this->financeUser);
+        $this->getJson('/api/finance/dashboard')->assertOk()
+            ->assertJsonPath('data.outstanding_by_franchise.0.committed_credit', 500000)
+            ->assertJsonPath('data.outstanding_by_franchise.0.credit_exposure', 500000)
+            ->assertJsonPath('data.outstanding_by_franchise.0.available_credit', 500000);
+        $this->actingAs($this->financeUser)->get(route('web.dashboard'))->assertOk()
+            ->assertSee('Franchise credit risk')
+            ->assertSee('Open credit orders');
+    }
+
+    public function test_cash_dispatch_waits_for_full_matched_payment_and_preserves_stock(): void
+    {
+        Sanctum::actingAs($this->franchiseUser);
+        $orderId = $this->postJson('/api/franchise/orders', [
+            'payment_terms' => 'cash',
+            'items' => [['product_id' => $this->product->id, 'quantity' => 2]],
+        ])->assertCreated()->json('data.id');
+        $order = Order::findOrFail($orderId);
+        $this->completeOrderReviews($order);
+        Sanctum::actingAs($this->warehouseUser);
+        $this->postJson("/api/staff/orders/{$orderId}/approve", [
+            'expected_delivery_date' => now()->addDays(5)->toDateString(),
+        ])->assertOk()
+            ->assertJsonPath('data.fulfillment_status', 'awaiting_payment')
+            ->assertJsonPath('data.can_dispatch', false)
+            ->assertJsonPath('data.cash_payment_remaining', 100000);
+
+        foreach ([[null, 50000], [$orderId, 40000], [$orderId, 60000]] as $index => [$linkedOrder, $amount]) {
+            Sanctum::actingAs($this->franchiseUser);
+            $paymentId = $this->postJson('/api/franchise/payments', [
+                'amount' => $amount,
+                'order_id' => $linkedOrder,
+                'payment_method' => 'bank_transfer',
+                'transaction_reference' => 'CASH-'.$index,
+            ])->assertCreated()->json('data.id');
+            Sanctum::actingAs($this->financeUser);
+            $this->postJson("/api/finance/payments/{$paymentId}/verify", ['verified_amount' => $amount])->assertOk();
+            $this->postJson("/api/finance/payments/{$paymentId}/accept")->assertOk();
+
+            Sanctum::actingAs($this->warehouseUser);
+            $paidInFull = $index === 2;
+            $this->getJson("/api/staff/orders/{$orderId}")->assertOk()
+                ->assertJsonPath('data.fulfillment_status', $paidInFull ? 'ready_for_dispatch' : 'awaiting_payment')
+                ->assertJsonPath('data.can_dispatch', $paidInFull)
+                ->assertJsonPath('data.cash_payment_remaining', [100000, 60000, 0][$index]);
+            $this->assertSame($paidInFull, Order::readyToDispatch()->whereKey($orderId)->exists());
+            if (! $paidInFull) {
+                $this->postJson("/api/staff/orders/{$orderId}/dispatch", ['dispatch_means' => 'truck'])->assertUnprocessable();
+                $this->assertEquals(100, WarehouseInventory::firstOrFail()->quantity);
+                $this->assertEquals(2, WarehouseInventory::firstOrFail()->reserved_quantity);
+            }
+        }
+        $this->postJson("/api/staff/orders/{$orderId}/dispatch", ['dispatch_means' => 'truck'])->assertOk()
+            ->assertJsonPath('data.fulfillment_status', 'in_transit')
+            ->assertJsonPath('data.settlement_status', 'settled');
+        $this->assertEquals(98, WarehouseInventory::firstOrFail()->quantity);
+        $this->assertEquals(0, WarehouseInventory::firstOrFail()->reserved_quantity);
+
+        $this->postJson("/api/staff/orders/{$orderId}/mark-delivered")->assertOk()
+            ->assertJsonPath('data.fulfillment_status', 'arrived')
+            ->assertJsonPath('data.next_action', 'confirm_receipt');
+
+        Sanctum::actingAs($this->franchiseUser);
+        $this->getJson("/api/franchise/orders/{$orderId}")->assertOk()
+            ->assertJsonPath('data.arrival_reported_by_user.id', $this->warehouseUser->id)
+            ->assertJsonStructure(['data' => ['arrived_at']]);
+        $this->postJson("/api/franchise/orders/{$orderId}/confirm-delivery", ['accept_terms' => true])->assertOk()
+            ->assertJsonPath('data.fulfillment_status', 'received')
+            ->assertJsonPath('data.settlement_status', 'settled');
+        $this->assertNotNull($order->fresh()->closed_at);
     }
 
     public function test_delivery_increases_outstanding_balance_and_payment_reduces_it(): void
@@ -190,7 +272,10 @@ class FranchiseOrderAndPaymentTest extends TestCase
             'notes' => 'Approved to dispatch',
         ]);
 
-        $approveResponse->assertStatus(200);
+        $approveResponse->assertStatus(200)
+            ->assertJsonPath('data.fulfillment_status', 'ready_for_dispatch')
+            ->assertJsonPath('data.can_dispatch', true)
+            ->assertJsonPath('data.settlement_status', 'unpaid');
 
         // Verify stock receipt created
         $stockReceipt = StockReceipt::where('order_id', $order->id)->first();

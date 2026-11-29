@@ -20,8 +20,10 @@ use App\Models\Sale;
 use App\Models\SalesTarget;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Services\LedgerService;
 use App\Services\ReviewService;
 use App\Services\TargetProgressService;
+use App\Services\WarehouseReceiptService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -62,6 +64,7 @@ class WorkspaceController extends Controller
             return response()->json(['data' => [...$meta, ...$this->officeSummary($actor)]]);
         }
         $franchiseId = $actor->isFranchisePartner() ? ($actor->franchise_id ?? -1) : null;
+        $creditPosition = $actor->isFranchisePartner() && $actor->franchise ? LedgerService::creditPosition($actor->franchise) : null;
         $orders = Order::query()->when($franchiseId, fn ($q) => $q->where('franchise_id', $franchiseId));
         if ($actor->isAgronomist()) {
             $orders->whereRaw('1=0');
@@ -128,6 +131,9 @@ class WorkspaceController extends Controller
             'ytd_sales' => $actor->isAgronomist() ? null : (float) (clone $sales)->whereYear('sale_date', now()->year)->sum('final_amount'),
             'weekly_sales' => $actor->isAgronomist() ? null : (float) (clone $sales)->whereBetween('sale_date', [now()->startOfWeek(), now()->endOfWeek()])->sum('final_amount'),
             'outstanding' => $actor->isFranchisePartner() ? $actor->franchise?->account_balance : ($actor->isAgronomist() ? null : Franchise::sum('account_balance')),
+            'available_credit' => $creditPosition['available_credit'] ?? null,
+            'credit_exposure' => $creditPosition['credit_exposure'] ?? null,
+            'committed_credit' => $creditPosition['committed_credit'] ?? null,
             'oldest_outstanding_days' => $oldestOutstanding ? max(0, (int) Carbon::parse($oldestOutstanding)->diffInDays(now())) : null,
             'stock_value' => $actor->isFranchisePartner() ? FranchiseInventory::where('franchise_id', $franchiseId)->sum('total_value') : null,
             'overdue_orders' => $due->map(fn ($order) => ['id' => $order->id, 'number' => $order->order_number, 'amount' => $order->balance_due, 'days' => (int) $order->received_at->diffInDays(now()), 'due_at' => $order->received_at->copy()->addDays(15)->toDateString()]),
@@ -200,17 +206,13 @@ class WorkspaceController extends Controller
     private function warehouseSummary(): array
     {
         $movements = StockMovement::whereDate('created_at', today());
-        $batches = Product::where('is_active', true)->whereNotNull('expires_at')
-            ->whereDate('expires_at', '<=', today()->addDays(90))
-            ->whereHas('warehouseInventory', fn ($inventory) => $inventory->where('quantity', '>', 0))
-            ->orderBy('expires_at')->limit(3)->get(['sku', 'batch_number', 'expires_at']);
 
         return [
             'stock_in_today' => (float) (clone $movements)->where('type', 'warehouse_in')->sum('quantity'),
             'stock_out_today' => abs((float) $movements->where('type', 'warehouse_out')->sum('quantity')),
             'ready_to_dispatch' => Order::readyToDispatch()->count(),
             'incoming_returns' => GoodsReturn::where('status', 'warehouse')->count(),
-            'expiring_batches' => $batches->map(fn (Product $product) => ['sku' => $product->sku, 'batch' => $product->batch_number, 'expires_at' => $product->expires_at]),
+            'expiring_batches' => WarehouseReceiptService::expiringBatches(),
         ];
     }
 

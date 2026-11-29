@@ -21,7 +21,13 @@
         <td>{{ $i + 1 }}</td><td>{{ $item->product?->name }}</td><td>{{ $item->product?->sku }}</td>
         <td class="num">{{ rtrim(rtrim(number_format((float) ($item->adjusted_quantity ?? $item->quantity), 2), '0'), '.') }}</td>
         @if($deliveryNote)
-        <td>{{ $item->dispatch_lot['batch'] ?? 'Unrecorded' }} / {{ $item->dispatch_lot['expiry'] ?? 'Unrecorded' }}</td>
+        <td>
+            @forelse($item->dispatch_lot['lots'] ?? [] as $lot)
+                <div>{{ $lot['quantity'] }} · {{ $lot['batch'] ?? 'Unrecorded' }} / {{ $lot['expiry'] ?? 'Unrecorded' }}</div>
+            @empty
+                {{ $item->dispatch_lot['batch'] ?? 'Unrecorded' }} / {{ $item->dispatch_lot['expiry'] ?? 'Unrecorded' }}
+            @endforelse
+        </td>
         @php $ri = $receiptItems?->get($item->id); @endphp
         <td class="num">{{ $ri && $order->stockReceipt->status !== 'pending' ? rtrim(rtrim(number_format((float) $ri->received_quantity, 2), '0'), '.') : '' }}</td>
         <td>{{ $ri?->discrepancy_notes }}</td>

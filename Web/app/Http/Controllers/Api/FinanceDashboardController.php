@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Franchise;
 use App\Models\PaymentSubmission;
+use App\Services\LedgerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -39,22 +40,7 @@ class FinanceDashboardController extends Controller
                     ->sum('verified_amount'),
             ],
 
-            'outstanding_by_franchise' => Franchise::where('account_balance', '>', 0)
-                ->select('id', 'name', 'code', 'account_balance', 'credit_limit')
-                ->orderByDesc('account_balance')
-                ->get()
-                ->map(function ($f) {
-                    return [
-                        'id' => $f->id,
-                        'name' => $f->name,
-                        'code' => $f->code,
-                        'balance' => $f->account_balance,
-                        'credit_limit' => $f->credit_limit,
-                        'utilization' => $f->credit_limit > 0
-                            ? round(($f->account_balance / $f->credit_limit) * 100, 1)
-                            : 0,
-                    ];
-                }),
+            'outstanding_by_franchise' => LedgerService::creditRiskEntries(),
 
             'payment_trend' => PaymentSubmission::where('status', 'accepted')
                 ->select(

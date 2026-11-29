@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\BusinessDataChanged;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\User;
@@ -11,13 +12,16 @@ use App\Services\OrderService;
 use App\Services\ReviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class StaffOrderController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
         $query = Order::with(['franchise', 'items.product.category', 'orderedByUser'])
-            ->withCount(['acceptedPayments as payment_accepted_count']);
+            ->withCount(['acceptedPayments as payment_accepted_count'])
+            ->withTracking();
 
         if ($request->has('status')) {
             $query->where('status', $request->status);
@@ -43,7 +47,7 @@ class StaffOrderController extends Controller
                 ->whereNotIn('delivery_status', ['out_for_delivery', 'delivered', 'confirmed']);
         }
 
-        $orders = $query->latest()->paginate(20);
+        $orders = $query->latest()->paginate(20)->through(fn (Order $order) => $order->append(Order::TRACKING_FIELDS));
 
         return response()->json($orders);
     }
@@ -59,6 +63,7 @@ class StaffOrderController extends Controller
             'financeVerifiedByUser:id,name',
             'approvedByUser:id,name',
             'dispatchedByUser:id,name',
+            'arrivalReportedByUser:id,name',
             'deliveryConfirmedByUser:id,name',
             'signatures',
             'payments' => fn ($q) => $q
@@ -66,7 +71,7 @@ class StaffOrderController extends Controller
                 ->latest('submitted_at'),
         ]);
 
-        return response()->json(['data' => $order]);
+        return response()->json(['data' => $order->append(Order::TRACKING_FIELDS)]);
     }
 
     public function approve(Request $request, Order $order): JsonResponse
@@ -80,7 +85,7 @@ class StaffOrderController extends Controller
 
         return response()->json([
             'message' => 'Order approved. Warehouse stock reserved and stock receipt created.',
-            'data' => $result,
+            'data' => $result->append(Order::TRACKING_FIELDS),
         ]);
     }
 
@@ -90,7 +95,7 @@ class StaffOrderController extends Controller
 
         $result = OrderService::decline($order, $request->user(), $request->decline_reason);
 
-        return response()->json(['message' => 'Order declined.', 'data' => $result]);
+        return response()->json(['message' => 'Order declined.', 'data' => $result->append(Order::TRACKING_FIELDS)]);
     }
 
     public function adjust(Request $request, Order $order): JsonResponse
@@ -112,36 +117,40 @@ class StaffOrderController extends Controller
             return response()->json(['message' => 'One or more items do not belong to this order.'], 422);
         }
 
-        $newTotal = 0;
-        $newTax = 0;
-
-        foreach ($order->items as $orderItem) {
-            $input = $itemsById->get((string) $orderItem->id);
-            if ($input) {
-                $orderItem->update([
-                    'adjusted_quantity' => (float) $input['adjusted_quantity'],
-                    'adjustment_notes' => $input['adjustment_notes'] ?? null,
-                    'status' => 'adjusted',
-                ]);
+        DB::transaction(function () use ($order, $itemsById) {
+            $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            ReviewService::assertWarehouseReady($locked);
+            if ($locked->status !== 'pending') {
+                throw ValidationException::withMessages(['order' => 'Order is not pending.']);
             }
 
-            // Lines that were not adjusted keep their original quantity.
-            $qty = (float) ($orderItem->adjusted_quantity ?? $orderItem->quantity);
-            $finalUnitPrice = (float) $orderItem->unit_price;
-            $unitTax = round($finalUnitPrice - (float) ($orderItem->base_unit_price ?? $orderItem->unit_price), 2);
-            $orderItem->update([
-                'tax_amount' => round($qty * $unitTax, 2),
-                'subtotal' => round($qty * $finalUnitPrice, 2),
+            $newTotal = 0;
+            $newTax = 0;
+            foreach ($locked->items as $orderItem) {
+                $input = $itemsById->get((string) $orderItem->id);
+                if ($input) {
+                    $orderItem->fill([
+                        'adjusted_quantity' => (float) $input['adjusted_quantity'],
+                        'adjustment_notes' => $input['adjustment_notes'] ?? null,
+                        'status' => 'adjusted',
+                    ]);
+                }
+
+                $quantity = (float) ($orderItem->adjusted_quantity ?? $orderItem->quantity);
+                $unitPrice = (float) $orderItem->unit_price;
+                $unitTax = round($unitPrice - (float) ($orderItem->base_unit_price ?? $orderItem->unit_price), 2);
+                $subtotal = round($quantity * $unitPrice, 2);
+                $taxAmount = round($quantity * $unitTax, 2);
+                $orderItem->update(['tax_amount' => $taxAmount, 'subtotal' => $subtotal]);
+                $newTotal += $subtotal;
+                $newTax += $taxAmount;
+            }
+
+            $locked->update([
+                'total_amount' => round($newTotal, 2),
+                'tax_amount' => round($newTax, 2),
             ]);
-
-            $newTotal += round($qty * $finalUnitPrice, 2);
-            $newTax += round($qty * $unitTax, 2);
-        }
-
-        $order->update([
-            'total_amount' => round($newTotal, 2),
-            'tax_amount' => round($newTax, 2),
-        ]);
+        });
 
         ActivityLogger::log('order.adjusted', "Order {$order->order_number} quantities adjusted", $order, $request->user()->id, ['items' => $request->items]);
 
@@ -166,7 +175,9 @@ class StaffOrderController extends Controller
             'order', Order::class, $order->id, 'staff/orders/detail',
         );
 
-        return response()->json(['message' => 'Order items adjusted.', 'data' => $order->fresh(['items.product.category'])]);
+        BusinessDataChanged::publish('orders', (int) $order->franchise_id);
+
+        return response()->json(['message' => 'Order items adjusted.', 'data' => $order->fresh(['items.product.category'])->append(Order::TRACKING_FIELDS)]);
     }
 
     public function dispatch(Request $request, Order $order): JsonResponse
@@ -179,14 +190,14 @@ class StaffOrderController extends Controller
 
         $result = OrderService::dispatch($order, $request->user(), $request->dispatch_means, $request->dispatch_remarks, $request->dispatch_vehicle);
 
-        return response()->json(['message' => 'Order dispatched.', 'data' => $result]);
+        return response()->json(['message' => 'Order dispatched.', 'data' => $result->append(Order::TRACKING_FIELDS)]);
     }
 
     public function markDelivered(Request $request, Order $order): JsonResponse
     {
         $result = OrderService::markDelivered($order, $request->user());
 
-        return response()->json(['message' => 'Order marked as arrived. Waiting for the franchise to accept it.', 'data' => $result]);
+        return response()->json(['message' => 'Order marked as arrived. Waiting for the franchise to accept it.', 'data' => $result->append(Order::TRACKING_FIELDS)]);
     }
 
     /** Dispatch options for the mobile app. */
@@ -199,14 +210,13 @@ class StaffOrderController extends Controller
     {
         $request->validate(['reason' => 'required|string|min:5']);
 
-        if (! in_array($order->delivery_status, ['out_for_delivery', 'ready_for_delivery', 'payment_verified', 'delivered'])) {
-            return response()->json(['message' => 'Order cannot have delivery declined at this stage.'], 422);
-        }
-
-        $order->update([
+        $updated = Order::whereKey($order->id)->whereIn('delivery_status', ['out_for_delivery', 'delivered'])->update([
             'delivery_status' => 'delivery_declined',
             'delivery_declined_reason' => $request->reason,
         ]);
+        if (! $updated) {
+            return response()->json(['message' => 'Order cannot have delivery declined at this stage.'], 422);
+        }
 
         ActivityLogger::log('delivery_declined', "Order {$order->order_number} delivery declined: {$request->reason}", $order, $request->user()->id);
 
@@ -231,6 +241,8 @@ class StaffOrderController extends Controller
             'delivery', Order::class, $order->id, 'staff/orders/detail',
         );
 
-        return response()->json(['message' => 'Delivery declined.', 'data' => $order->fresh()]);
+        BusinessDataChanged::publish('orders', (int) $order->franchise_id);
+
+        return response()->json(['message' => 'Delivery declined.', 'data' => $order->fresh()->append(Order::TRACKING_FIELDS)]);
     }
 }

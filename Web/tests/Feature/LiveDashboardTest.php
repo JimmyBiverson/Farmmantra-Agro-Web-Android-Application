@@ -47,7 +47,7 @@ class LiveDashboardTest extends TestCase
         $user = User::factory()->create(['role_id' => $role->id, 'is_active' => true]);
         $franchise = Franchise::create(['name' => 'Dashboard Partner', 'code' => 'DASH', 'is_active' => true]);
         Order::create(['order_number' => 'READY-DASH', 'franchise_id' => $franchise->id, 'status' => 'approved', 'payment_terms' => 'credit']);
-        Order::create(['order_number' => 'WAITING-DASH', 'franchise_id' => $franchise->id, 'status' => 'approved', 'payment_terms' => 'cash']);
+        Order::create(['order_number' => 'WAITING-DASH', 'franchise_id' => $franchise->id, 'status' => 'approved', 'payment_terms' => 'cash', 'total_amount' => 50000]);
         $owing = Order::create(['order_number' => 'OWING-DASH', 'franchise_id' => $franchise->id, 'status' => 'delivered', 'received_at' => now()->subDays(16), 'total_amount' => 99000, 'received_amount' => 75000, 'amount_paid' => 10000]);
         PaymentSubmission::create(['payment_number' => 'PAY-DASH', 'franchise_id' => $franchise->id, 'status' => 'accepted', 'accepted_at' => now(), 'amount' => 81500, 'verified_amount' => 80000]);
         foreach ([['budget', 'recorded', 100000], ['expense', 'approved', 35000], ['expense', 'submitted', 20000]] as [$type, $status, $amount]) {

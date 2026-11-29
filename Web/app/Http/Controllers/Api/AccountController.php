@@ -94,10 +94,13 @@ class AccountController extends Controller
                 'sku' => $i->product?->sku,
                 'unit' => $i->product?->unit_of_measure,
                 'quantity' => (float) $i->quantity,
+                'physical_on_hand' => $i->physical_on_hand,
+                'reserved_quantity' => (float) $i->reserved_quantity,
+                'available_quantity' => $i->available_quantity,
                 'reorder_level' => (float) $i->reorder_level,
                 'unit_cost' => (float) ($i->product?->standard_price ?? 0),
                 'value' => round((float) $i->quantity * (float) ($i->product?->standard_price ?? 0), 2),
-                'is_low_stock' => (float) $i->quantity <= (float) $i->reorder_level,
+                'is_low_stock' => $i->is_low_stock,
             ])->values();
         }
 

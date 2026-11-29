@@ -14,6 +14,7 @@ use App\Http\Controllers\Web\AdminExtrasController;
 use App\Http\Controllers\Web\NotificationCenterController;
 use App\Http\Controllers\Web\OperationsController;
 use App\Http\Controllers\Web\SupportTicketsController;
+use App\Http\Controllers\Web\WarehouseReceiptController;
 use App\Http\Controllers\WebController;
 use App\Http\Middleware\AuthenticateWeb;
 use Illuminate\Support\Facades\Route;
@@ -193,6 +194,13 @@ Route::middleware(AuthenticateWeb::class)->group(function () {
     // Staff: Stock + Receipts
     Route::post('/staff/inventory/update', [WebController::class, 'staffUpdateWarehouseStock'])->name('web.ops.inventory.update');
     Route::get('/staff/stock-receipts', [WebController::class, 'staffStockReceipts'])->name('web.staff.stockReceipts');
+    Route::prefix('/staff/warehouse-receipts')->name('web.ops.warehouseReceipts.')->group(function () {
+        Route::get('/', [WarehouseReceiptController::class, 'index'])->name('index');
+        Route::get('/create', [WarehouseReceiptController::class, 'create'])->name('create');
+        Route::post('/', [WarehouseReceiptController::class, 'store'])->name('store');
+        Route::get('/{warehouseReceipt}', [WarehouseReceiptController::class, 'show'])->whereNumber('warehouseReceipt')->name('show');
+        Route::post('/{warehouseReceipt}/reverse', [WarehouseReceiptController::class, 'reverse'])->whereNumber('warehouseReceipt')->name('reverse');
+    });
 
     // Franchise: Order + Sale + Customer + Payment + Chat
     Route::post('/franchise/orders/place', [WebController::class, 'franchisePlaceOrder'])->name('web.franchise.orders.place');

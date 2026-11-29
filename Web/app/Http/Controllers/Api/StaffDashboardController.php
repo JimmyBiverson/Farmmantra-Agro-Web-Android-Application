@@ -71,9 +71,8 @@ class StaffDashboardController extends Controller
                 'total_orders_value_this_month' => Order::whereMonth('created_at', $now->month)
                     ->whereYear('created_at', $now->year)
                     ->sum('total_amount'),
-                'low_stock_products' => WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level')
-                    ->count(),
-                'out_of_stock_products' => WarehouseInventory::where('quantity', '<=', 0)->count(),
+                'low_stock_products' => WarehouseInventory::lowStock()->count(),
+                'out_of_stock_products' => WarehouseInventory::outOfStock()->count(),
                 'new_support_messages' => Message::where('is_read', false)
                     ->whereHas('conversation', function ($q) {
                         $q->where('status', 'open');
@@ -91,16 +90,19 @@ class StaffDashboardController extends Controller
                     ->count(),
                 'awaiting_payment' => $awaitingPayment,
                 'deliveries_today' => $deliveriesToday,
-                'warehouse_stock_alerts' => WarehouseInventory::whereColumn('quantity', '<=', 'reorder_level')
+                'warehouse_stock_alerts' => WarehouseInventory::lowStock()
                     ->with('product:id,name,sku')
                     ->get()
                     ->map(fn ($i) => [
                         'product_id' => $i->product_id,
                         'product_name' => $i->product?->name,
                         'sku' => $i->product?->sku,
-                        'quantity' => $i->quantity,
+                        'quantity' => $i->available_quantity,
+                        'physical_on_hand' => $i->physical_on_hand,
+                        'reserved_quantity' => (float) $i->reserved_quantity,
+                        'available_quantity' => $i->available_quantity,
                         'reorder_level' => $i->reorder_level,
-                        'is_out' => $i->quantity <= 0,
+                        'is_out' => $i->available_quantity <= 0,
                     ]),
                 'new_support_messages' => Message::where('is_read', false)
                     ->whereHas('conversation', function ($q) {
