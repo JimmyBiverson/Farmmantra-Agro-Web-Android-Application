@@ -11,6 +11,9 @@ class OrderProvider extends ChangeNotifier {
 
   List<Order> _orders = [];
   Order? _selectedOrder;
+  DateTime? _orderRefreshedAt;
+  int _orderRequest = 0;
+  bool _readingOrder = false;
   Order? _lastCreatedOrder;
   bool _isLoading = false;
   String? _error;
@@ -19,6 +22,7 @@ class OrderProvider extends ChangeNotifier {
 
   List<Order> get orders => _orders;
   Order? get selectedOrder => _selectedOrder;
+  DateTime? get orderRefreshedAt => _orderRefreshedAt;
   Order? get lastCreatedOrder => _lastCreatedOrder;
   bool get isLoading => _isLoading;
   String? get error => _error;
@@ -61,19 +65,40 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> loadOrder(String id) async {
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
+  Future<void> loadOrder(String id, {bool silent = false}) async {
+    if (silent && (_readingOrder || _isLoading || _selectedOrder?.id != id)) {
+      return;
+    }
+    final request = ++_orderRequest;
+    final previous = _selectedOrder;
+    _readingOrder = true;
+    if (!silent) {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+    }
 
     try {
-      _selectedOrder = await _apiService.getOrder(id);
-      _isLoading = false;
-      notifyListeners();
+      final current = await _apiService.getOrder(id);
+      if (request != _orderRequest ||
+          silent && (_isLoading || !identical(previous, _selectedOrder))) {
+        return;
+      }
+      _selectedOrder = current;
+      _orderRefreshedAt = DateTime.now();
+      if (silent) notifyListeners();
     } catch (e) {
-      _isLoading = false;
-      _error = errorMessageOf(e, 'Failed to load order details');
-      notifyListeners();
+      if (request == _orderRequest && !silent) {
+        _error = errorMessageOf(e, 'Failed to load order details');
+      }
+    } finally {
+      if (request == _orderRequest) {
+        _readingOrder = false;
+        if (!silent) {
+          _isLoading = false;
+          notifyListeners();
+        }
+      }
     }
   }
 

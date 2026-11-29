@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/enums/app_enums.dart';
+import '../../core/refresh/auto_refresh_mixin.dart';
 import '../../core/utils/formatters.dart';
 import '../../features/operations/data/operations_api.dart';
 import '../../features/operations/presentation/requests_screen.dart';
@@ -13,6 +14,7 @@ import '../../providers/auth_provider.dart';
 import '../../widgets/common/dashboard_donut.dart';
 import '../../widgets/common/dashboard_ui.dart';
 import '../staff/orders/staff_order_list_screen.dart';
+import 'warehouse_receiving_screen.dart';
 
 class WarehouseDashboard extends StatefulWidget {
   const WarehouseDashboard({super.key, required this.onInventory});
@@ -23,12 +25,12 @@ class WarehouseDashboard extends StatefulWidget {
   State<WarehouseDashboard> createState() => _WarehouseDashboardState();
 }
 
-class _WarehouseDashboardState extends State<WarehouseDashboard> {
+class _WarehouseDashboardState extends State<WarehouseDashboard>
+    with AutoRefreshMixin<WarehouseDashboard> {
   late final OperationsApi _api;
   Map<String, dynamic>? _summary;
   String? _error;
   Future<void>? _pending;
-  Timer? _timer;
   String _sort = 'Expiry';
 
   @override
@@ -36,17 +38,22 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
     super.initState();
     _api = operationsApi(context);
     unawaited(_refresh());
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
-          ModalRoute.of(context)?.isCurrent == true) {
-        unawaited(_refresh());
-      }
-    });
+    startAutoRefresh();
+  }
+
+  @override
+  Set<BusinessDataArea> get autoRefreshAreas => const {
+    BusinessDataArea.stock,
+    BusinessDataArea.orders,
+  };
+
+  @override
+  void onAutoRefresh() {
+    if (ModalRoute.of(context)?.isCurrent == true) unawaited(_refresh());
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _api.dispose();
     super.dispose();
   }
@@ -258,7 +265,22 @@ class _WarehouseDashboardState extends State<WarehouseDashboard> {
             DashboardAction(
               Icons.move_to_inbox_outlined,
               'Receive stock',
-              widget.onInventory,
+              () => _open(
+                const WorkspacePage(
+                  title: 'Stock In',
+                  child: WarehouseReceivingScreen(),
+                ),
+              ),
+            ),
+            DashboardAction(
+              Icons.receipt_long_outlined,
+              'Receipt history',
+              () => _open(
+                const WorkspacePage(
+                  title: 'Warehouse receipts',
+                  child: WarehouseReceiptHistory(),
+                ),
+              ),
             ),
             DashboardAction(
               Icons.inventory_2_outlined,

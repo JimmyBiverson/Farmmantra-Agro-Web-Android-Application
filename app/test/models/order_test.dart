@@ -99,17 +99,51 @@ void main() {
 
       expect(order.statusEnum, OrderStatus.delivered);
       expect(order.isFullyCompleted, isTrue);
-      expect(order.financeApproved, isTrue);
+      expect(order.financeApproved, isFalse);
     });
 
-    test('completed delivery marks payment and dispatch complete', () {
+    test('a franchise receipt leaves unpaid credit outstanding', () {
       final order = Order.fromJson({
         'status': 'approved',
-        'delivery_status': 'delivered',
+        'delivery_status': 'confirmed',
+        'payment_terms': 'credit',
+        'fulfillment_status': 'received',
+        'settlement_status': 'unpaid',
+        'balance_due': '120000',
+        'can_dispatch': false,
       });
 
-      expect(order.isPaymentComplete, isTrue);
+      expect(order.fulfillmentLabel, 'Received');
+      expect(order.paymentStatusLabel, 'On credit');
+      expect(order.balanceDue, 120000);
+      expect(order.isPaymentComplete, isFalse);
       expect(order.isDispatchComplete, isTrue);
+      expect(order.canBeDispatched, isFalse);
+    });
+
+    test('approved credit can dispatch while cash with a shortfall waits', () {
+      final credit = Order.fromJson({
+        'status': 'approved',
+        'payment_terms': 'credit',
+        'fulfillment_status': 'ready_for_dispatch',
+        'settlement_status': 'unpaid',
+        'can_dispatch': true,
+      });
+      final cash = Order.fromJson({
+        'status': 'approved',
+        'delivery_status': 'ready_for_delivery',
+        'payment_terms': 'cash',
+        'fulfillment_status': 'awaiting_payment',
+        'settlement_status': 'partially_paid',
+        'cash_payment_remaining': '25000',
+        'can_dispatch': false,
+      });
+
+      expect(credit.canBeDispatched, isTrue);
+      expect(credit.financeApproved, isFalse);
+      expect(cash.canBeDispatched, isFalse);
+      expect(cash.cashPaymentRemaining, 25000);
+      expect(cash.paymentStatusLabel, 'Partially paid');
     });
 
     test('statusEnum maps all statuses correctly', () {

@@ -18,6 +18,7 @@ import 'core/enums/user_role.dart';
 import 'providers/auth_provider.dart';
 import 'screens/splash/splash_screen.dart';
 import 'screens/auth/login_screen.dart';
+import 'screens/auth/intro_video_screen.dart';
 import 'screens/franchise/franchise_shell.dart';
 import 'screens/franchise/payments/payment_screen.dart';
 import 'screens/staff/staff_shell.dart';
@@ -96,14 +97,32 @@ class _FarmmantraAppState extends State<FarmmantraApp>
       initialLocation: '/',
       redirect: (context, state) {
         final path = state.uri.path;
+        const gatePaths = {'/', '/login', '/intro', '/terms'};
+        final next = gatePaths.contains(path)
+            ? state.uri.queryParameters['next']
+            : state.uri.toString();
+        String gate(String path) => next == null
+            ? path
+            : Uri(path: path, queryParameters: {'next': next}).toString();
         if (!auth.isInitialized && !auth.isAuthenticated) {
-          return path == '/' ? null : '/';
+          return path == '/' ? null : gate('/');
         }
-        if (!auth.isAuthenticated) return path == '/login' ? null : '/login';
+        if (!auth.isAuthenticated) {
+          return path == '/login' ? null : gate('/login');
+        }
+        if (auth.introPending) return path == '/intro' ? null : gate('/intro');
         if (auth.user?.needsTermsAcceptance == true) {
-          return path == '/terms' ? null : '/terms';
+          return path == '/terms' ? null : gate('/terms');
         }
-        if (path == '/' || path == '/login' || path == '/terms') {
+        if (gatePaths.contains(path)) {
+          final destination = next == null ? null : Uri.tryParse(next);
+          if (destination != null &&
+              !destination.hasScheme &&
+              !destination.hasAuthority &&
+              destination.path.startsWith('/') &&
+              !gatePaths.contains(destination.path)) {
+            return destination.toString();
+          }
           return _home(auth);
         }
         final authorized = path.startsWith('/operations')
@@ -130,6 +149,13 @@ class _FarmmantraAppState extends State<FarmmantraApp>
       routes: [
         GoRoute(path: '/', builder: (_, state) => const SplashScreen()),
         GoRoute(path: '/login', builder: (_, state) => const LoginScreen()),
+        GoRoute(
+          path: '/intro',
+          pageBuilder: (_, state) => NoTransitionPage<void>(
+            key: state.pageKey,
+            child: IntroVideoScreen(onFinished: auth.completeIntro),
+          ),
+        ),
         GoRoute(path: '/terms', builder: (_, state) => const TermsScreen()),
         ShellRoute(
           navigatorKey: NotificationService.navigatorKey,

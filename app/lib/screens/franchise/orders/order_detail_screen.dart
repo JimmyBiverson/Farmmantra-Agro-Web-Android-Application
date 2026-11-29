@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/enums/app_enums.dart';
+import '../../../core/refresh/auto_refresh_mixin.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../models/order.dart';
@@ -26,15 +28,34 @@ class OrderDetailScreen extends StatefulWidget {
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
 }
 
-class _OrderDetailScreenState extends State<OrderDetailScreen> {
+class _OrderDetailScreenState extends State<OrderDetailScreen>
+    with AutoRefreshMixin<OrderDetailScreen> {
   static const bool _isConfirmingDelivery = false;
 
   @override
   void initState() {
     super.initState();
+    startAutoRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<OrderProvider>().loadOrder(widget.orderId);
+      if (mounted) {
+        unawaited(context.read<OrderProvider>().loadOrder(widget.orderId));
+      }
     });
+  }
+
+  @override
+  Set<BusinessDataArea> get autoRefreshAreas => const {
+    BusinessDataArea.orders,
+    BusinessDataArea.payments,
+  };
+
+  @override
+  void onAutoRefresh() {
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      unawaited(
+        context.read<OrderProvider>().loadOrder(widget.orderId, silent: true),
+      );
+    }
   }
 
   @override
@@ -81,60 +102,71 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           }
 
           final order = provider.selectedOrder;
-          if (order == null) {
+          if (order == null || order.id != widget.orderId) {
             return const ErrorView(message: 'Order not found');
           }
 
           return LoadingOverlay(
             isLoading: _isConfirmingDelivery,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(AppConstants.defaultPadding),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildOrderHeader(order),
-                  const SizedBox(height: 16),
-                  _buildOrderTimeline(order),
-                  const SizedBox(height: 16),
-                  _buildOrderItems(order),
-                  const SizedBox(height: 16),
-                  _buildOrderTotal(order),
-                  const SizedBox(height: 16),
-                  _buildTermsAndBalance(order),
-                  if (order.awaitingFranchiseAcceptance) ...[
+            child: RefreshIndicator(
+              onRefresh: () => provider.loadOrder(widget.orderId, silent: true),
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(AppConstants.defaultPadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildOrderHeader(order),
                     const SizedBox(height: 16),
-                    _buildAcceptDeliveryCard(order, provider),
-                  ],
-                  if (order.statusEnum == OrderStatus.approved &&
-                      order.expectedDeliveryDate != null) ...[
+                    _buildTermsAndBalance(order),
+                    if (provider.orderRefreshedAt != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Last updated ${Formatters.dateTime(provider.orderRefreshedAt)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
                     const SizedBox(height: 16),
-                    _buildDeliveryInfo(order),
-                  ],
-                  if (order.statusEnum == OrderStatus.approved) ...[
+                    _buildOrderTimeline(order),
                     const SizedBox(height: 16),
-                    _buildPaymentStatus(order),
-                  ],
-                  if (order.statusEnum == OrderStatus.approved &&
-                      order.isPaymentReady) ...[
+                    _buildOrderItems(order),
                     const SizedBox(height: 16),
-                    _buildReadyForDeliveryInfo(order),
-                  ],
-                  if (order.statusEnum == OrderStatus.declined &&
-                      order.declineReason != null) ...[
+                    _buildOrderTotal(order),
                     const SizedBox(height: 16),
-                    _buildDeclineInfo(order),
+                    if (order.awaitingFranchiseAcceptance) ...[
+                      _buildAcceptDeliveryCard(order, provider),
+                    ],
+                    if (order.statusEnum == OrderStatus.approved &&
+                        order.expectedDeliveryDate != null) ...[
+                      const SizedBox(height: 16),
+                      _buildDeliveryInfo(order),
+                    ],
+                    if (order.isCashOrder &&
+                        order.deliveryProgress == 'awaiting_payment') ...[
+                      const SizedBox(height: 16),
+                      _buildPaymentStatus(order),
+                    ],
+                    if (order.canBeDispatched) ...[
+                      const SizedBox(height: 16),
+                      _buildReadyForDeliveryInfo(order),
+                    ],
+                    if (order.statusEnum == OrderStatus.declined &&
+                        order.declineReason != null) ...[
+                      const SizedBox(height: 16),
+                      _buildDeclineInfo(order),
+                    ],
+                    if (order.statusEnum == OrderStatus.adjusted) ...[
+                      const SizedBox(height: 16),
+                      _buildAdjustmentInfo(order),
+                    ],
+                    if (order.deliveryProgress == 'received') ...[
+                      const SizedBox(height: 16),
+                      _buildDeliveryConfirmation(order),
+                    ],
+                    const SizedBox(height: 24),
                   ],
-                  if (order.statusEnum == OrderStatus.adjusted) ...[
-                    const SizedBox(height: 16),
-                    _buildAdjustmentInfo(order),
-                  ],
-                  if (order.statusEnum == OrderStatus.delivered &&
-                      !order.awaitingFranchiseAcceptance) ...[
-                    const SizedBox(height: 16),
-                    _buildDeliveryConfirmation(order),
-                  ],
-                  const SizedBox(height: 24),
-                ],
+                ),
               ),
             ),
           );
@@ -151,23 +183,22 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                order.id,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
+              Flexible(
+                child: Text(
+                  order.displayOrderNumber,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  StatusBadge.fromOrderStatus(order.status),
-                  if (order.statusEnum == OrderStatus.approved) ...[
-                    const SizedBox(height: 4),
-                    StatusBadge.fromDeliveryStatus(order.deliveryStatusEnum),
-                  ],
-                ],
+              const SizedBox(width: 8),
+              Flexible(
+                child: StatusBadge(
+                  label: order.fulfillmentLabel,
+                  backgroundColor: AppColors.primaryGreen,
+                ),
               ),
             ],
           ),
@@ -498,100 +529,38 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Widget _buildPaymentStatus(Order order) {
-    final needsPayment =
-        !order.isPaymentReady &&
-        !order.isOutForDelivery &&
-        order.statusEnum != OrderStatus.delivered;
-
-    if (!needsPayment) {
-      return AppCard(
-        color: AppColors.success.withAlpha(13),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              const Icon(Icons.verified, color: AppColors.success, size: 22),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Payment Verified',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.success,
-                      ),
-                    ),
-                    if (order.financeVerifiedAt != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        'Verified on ${Formatters.dateTime(order.financeVerifiedAt)}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
+    final remaining = order.cashPaymentRemaining ?? order.balanceDue;
+    final financeReview = const {
+      'pending_verification',
+      'verified_pending_acceptance',
+    }.contains(order.settlementStatus);
     return AppCard(
       color: AppColors.warning.withAlpha(13),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.payments_outlined,
-                  color: AppColors.warning,
-                  size: 22,
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'Payment Required',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.warning,
-                    ),
-                  ),
-                ),
-                StatusBadge.fromDeliveryStatus(order.deliveryStatusEnum),
-              ],
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'This order is approved. Submit a payment to get it verified '
-              'by Finance and ready for delivery.',
-              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            order.paymentStatusLabel,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            order.dispatchBlocker ??
+                'Finance must accept the full cash payment before dispatch.',
+          ),
+          if (remaining > 0) ...[
+            const SizedBox(height: 6),
+            Text('Remaining to match ${Formatters.currency(remaining)}'),
+          ],
+          if (!financeReview && remaining > 0) ...[
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () => _continueToPayment(order),
-                icon: const Icon(Icons.account_balance_wallet_outlined),
-                label: const Text('Continue to Payment'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.primaryGreen,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-              ),
+            FilledButton.icon(
+              onPressed: () => _continueToPayment(order),
+              icon: const Icon(Icons.account_balance_wallet_outlined),
+              label: const Text('Submit payment'),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -599,50 +568,21 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Widget _buildReadyForDeliveryInfo(Order order) {
     return AppCard(
       color: AppColors.primaryGreen.withAlpha(13),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.verified_outlined,
-                  color: AppColors.primaryGreen,
-                  size: 22,
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'Ready for Delivery',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.primaryGreen,
-                    ),
-                  ),
-                ),
-                StatusBadge.fromDeliveryStatus(order.deliveryStatusEnum),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              order.isOutForDelivery
-                  ? 'Your order is out for delivery. Please be ready to receive it.'
-                  : 'Your payment was accepted. The order will be dispatched shortly.',
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.local_shipping_outlined),
+        title: const Text('Ready for dispatch'),
+        subtitle: Text(
+          order.isCashOrder
+              ? 'Finance accepted payment. The warehouse is preparing your order.'
+              : 'The warehouse is preparing your approved credit order.',
         ),
       ),
     );
   }
 
-  void _continueToPayment(Order order) {
-    Navigator.of(context).push(
+  Future<void> _continueToPayment(Order order) async {
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('Pay for Order')),
@@ -650,6 +590,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         ),
       ),
     );
+    if (mounted) onAutoRefresh();
   }
 
   Widget _buildDeliveryInfo(Order order) {
@@ -824,6 +765,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             'Payment terms',
             order.isCashOrder ? 'Cash — pay before dispatch' : 'Credit',
           ),
+          row('Payment status', order.paymentStatusLabel),
+          if (order.nextActionLabel != null)
+            row('Next action', order.nextActionLabel!),
           row(
             'Paid',
             Formatters.currency(order.amountPaid),
@@ -834,6 +778,21 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             Formatters.currency(order.balanceDue),
             color: order.balanceDue > 0 ? AppColors.warning : AppColors.success,
           ),
+          if (order.paymentDueAt != null && order.balanceDue > 0)
+            row('Payment due', Formatters.date(order.paymentDueAt)),
+          if (!order.isCashOrder &&
+              order.deliveryProgress == 'received' &&
+              order.balanceDue > 0 &&
+              !const {
+                'pending_verification',
+                'verified_pending_acceptance',
+              }.contains(order.settlementStatus)) ...[
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: () => _continueToPayment(order),
+              child: const Text('Pay outstanding balance'),
+            ),
+          ],
           if (order.reviewStage != null &&
               order.statusEnum == OrderStatus.pending)
             row('Current review', order.reviewStage!.replaceAll('_', ' ')),
@@ -1089,7 +1048,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final steps = <Map<String, dynamic>>[
       {
         'title': 'Order Placed',
-        'subtitle': Formatters.dateTime(order.createdAt),
+        'subtitle': Formatters.milestone(
+          order.createdAt,
+          order.orderedByName,
+          'Order submitted',
+        ),
         'icon': Icons.shopping_cart_outlined,
         'isActive': true,
       },
@@ -1113,29 +1076,31 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     } else {
       steps.add({
         'title': 'Approved',
-        'subtitle': order.expectedDeliveryDate != null
-            ? 'Approved · Expected delivery ${Formatters.date(order.expectedDeliveryDate)}'
-            : 'Order approved',
+        'subtitle': Formatters.milestone(
+          order.approvedAt,
+          order.approvedByName,
+          'Awaiting approval',
+        ),
         'icon': Icons.check_circle_outline,
         'isActive': order.statusEnum.index >= OrderStatus.approved.index,
       });
 
-      steps.add({
-        'title': 'Payment',
-        'subtitle': order.isPaymentReady
-            ? 'Payment verified'
-            : 'Awaiting payment verification',
-        'icon': Icons.account_balance_wallet_outlined,
-        'isActive': order.isPaymentComplete,
-      });
+      if (order.isCashOrder) {
+        steps.add({
+          'title': 'Cash payment',
+          'subtitle': order.paymentStatusLabel,
+          'icon': Icons.account_balance_wallet_outlined,
+          'isActive': order.isPaymentComplete,
+        });
+      }
 
       steps.add({
         'title': 'Dispatch',
-        'subtitle': order.isOutForDelivery
-            ? 'Out for delivery'
-            : order.isPaymentReady
-            ? 'Ready for dispatch'
-            : 'Pending',
+        'subtitle': Formatters.milestone(
+          order.dispatchedAt,
+          order.dispatchedByName,
+          order.canBeDispatched ? 'Ready for dispatch' : 'Pending dispatch',
+        ),
         'icon': Icons.local_shipping_outlined,
         'isActive': order.isDispatchComplete,
       });
@@ -1149,13 +1114,39 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         });
       }
 
+      if (order.arrivedAt != null || order.deliveryProgress == 'arrived') {
+        steps.add({
+          'title': 'Arrived',
+          'subtitle': Formatters.milestone(
+            order.arrivedAt,
+            order.arrivedByName,
+            'Warehouse reports arrival',
+          ),
+          'icon': Icons.place_outlined,
+          'isActive': true,
+        });
+      }
+
       steps.add({
-        'title': 'Delivered',
-        'subtitle': order.deliveredAt != null
-            ? Formatters.date(order.deliveredAt)
-            : 'Pending delivery',
+        'title': order.deliveryProgress == 'delivery_declined'
+            ? 'Delivery declined'
+            : 'Franchise receipt',
+        'subtitle': switch (order.deliveryProgress) {
+          'received' => Formatters.milestone(
+            order.deliveredAt,
+            order.receivedByName,
+            'Receipt confirmed',
+          ),
+          'arrived' => 'Arrived · confirm quantities received',
+          'delivery_declined' =>
+            order.deliveryDeclinedReason ?? 'Receipt declined',
+          _ => 'Pending delivery',
+        },
         'icon': Icons.check_circle_outline,
-        'isActive': order.statusEnum == OrderStatus.delivered,
+        'isActive': const {
+          'received',
+          'delivery_declined',
+        }.contains(order.deliveryProgress),
       });
     }
 

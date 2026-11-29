@@ -252,6 +252,7 @@ void main() {
           await auth.login('dashboard@example.test', 'test-password'),
           isTrue,
         );
+        auth.completeIntro();
         await tester.binding.setSurfaceSize(const Size(390, 844));
         addTearDown(() => tester.binding.setSurfaceSize(null));
 

@@ -2,6 +2,7 @@ package com.example.farmmantra
 
 import android.Manifest
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -18,11 +19,17 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private val introRequestCode = 702
+    private var pendingIntro: MethodChannel.Result? = null
     private var pendingLocation: MethodChannel.Result? = null
     private var listener: LocationListener? = null
     private val handler = Handler(Looper.getMainLooper())
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "farmmantra/intro")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "play") playIntro(result) else result.notImplemented()
+            }
         MethodChannel(engine.dartExecutor.binaryMessenger, "farmmantra/operations").setMethodCallHandler { call, result ->
             when (call.method) {
                 "location" -> {
@@ -56,6 +63,31 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun playIntro(result: MethodChannel.Result) {
+        if (pendingIntro != null) {
+            result.error("INTRO_BUSY", "The intro is already playing.", null)
+            return
+        }
+        pendingIntro = result
+        try {
+            startActivityForResult(Intent(this, IntroActivity::class.java), introRequestCode)
+        } catch (error: Exception) {
+            pendingIntro = null
+            result.error("INTRO_UNAVAILABLE", error.message, null)
+        }
+    }
+
+    @Deprecated("Dispatches the result of the native intro activity.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == introRequestCode) {
+            val result = pendingIntro
+            pendingIntro = null
+            result?.success(null)
         }
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -93,5 +125,10 @@ class MainActivity : FlutterActivity() {
         handler.removeCallbacksAndMessages(null)
         if (error == null) result?.success(value) else result?.error("LOCATION", error, null)
     }
-    override fun onDestroy() { finishLocation(null, "Location request cancelled."); super.onDestroy() }
+    override fun onDestroy() {
+        pendingIntro?.success(null)
+        pendingIntro = null
+        finishLocation(null, "Location request cancelled.")
+        super.onDestroy()
+    }
 }

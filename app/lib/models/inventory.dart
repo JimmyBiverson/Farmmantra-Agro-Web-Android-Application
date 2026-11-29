@@ -6,6 +6,8 @@ class InventoryItem {
   final String productName;
   final String categoryName;
   final double quantity;
+  final double reservedQuantity;
+  final double? _availableQuantity;
   final String unitOfMeasure;
   final double unitCost;
   final double totalValue;
@@ -21,6 +23,8 @@ class InventoryItem {
     required this.productName,
     required this.categoryName,
     required this.quantity,
+    this.reservedQuantity = 0,
+    double? availableQuantity,
     required this.unitOfMeasure,
     required this.unitCost,
     required this.totalValue,
@@ -29,11 +33,15 @@ class InventoryItem {
     required this.reorderLevel,
     required this.alertLevel,
     required this.lastUpdated,
-  });
+  }) : _availableQuantity = availableQuantity;
 
   factory InventoryItem.fromJson(Map<String, dynamic> json) {
     final product = json['product'];
-    final qty = _toDouble(json['quantity']);
+    final qty = _toDouble(json['physical_on_hand'] ?? json['quantity']);
+    final reserved = _toDouble(json['reserved_quantity']);
+    final available = json['available_quantity'] == null
+        ? qty - reserved
+        : _toDouble(json['available_quantity']);
     final reorder = _toDouble(json['reorder_level']);
     return InventoryItem(
       id: json['id']?.toString() ?? '',
@@ -45,6 +53,8 @@ class InventoryItem {
           ? (product['category']['name'] ?? '')
           : (json['category_name'] ?? ''),
       quantity: qty,
+      reservedQuantity: reserved,
+      availableQuantity: available,
       unitOfMeasure: product is Map
           ? (product['unit_of_measure'] ?? '')
           : (json['unit_of_measure'] ?? ''),
@@ -57,7 +67,7 @@ class InventoryItem {
           ? (json['franchise']['name'] as String?)
           : (json['franchise_name'] as String?),
       reorderLevel: reorder,
-      alertLevel: _parseAlertLevel(json['alert_level'], qty, reorder),
+      alertLevel: _parseAlertLevel(json['alert_level'], available, reorder),
       lastUpdated: json['last_updated'] ?? json['updated_at'] ?? '',
     );
   }
@@ -94,8 +104,11 @@ class InventoryItem {
     return InventoryAlertLevel.normal;
   }
 
-  bool get isLowStock => quantity <= reorderLevel && quantity > 0;
-  bool get isOutOfStock => quantity <= 0;
+  double get availableQuantity => _availableQuantity ?? quantity - reservedQuantity;
+
+  bool get isLowStock =>
+      availableQuantity <= reorderLevel && availableQuantity > 0;
+  bool get isOutOfStock => availableQuantity <= 0;
 }
 
 class InventoryMovement {

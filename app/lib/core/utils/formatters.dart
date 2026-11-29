@@ -1,6 +1,14 @@
 import 'package:intl/intl.dart';
 
 class Formatters {
+  static String milestone(DateTime? at, String? actor, String fallback) {
+    final details = [
+      if (at != null) dateTime(at),
+      if (actor != null && actor.isNotEmpty) actor,
+    ];
+    return details.isEmpty ? fallback : details.join(' · ');
+  }
+
   Formatters._();
 
   static final _currencyFormat = NumberFormat('#,##0');

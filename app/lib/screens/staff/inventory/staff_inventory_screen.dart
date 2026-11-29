@@ -150,7 +150,7 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
   Widget _buildWarehouseTab(InventoryProvider provider) {
     final warehouseItems = _getWarehouseItems(provider)
         .where(
-          (item) => !widget.lowStockOnly || item.quantity <= item.reorderLevel,
+          (item) => !widget.lowStockOnly || item.availableQuantity <= item.reorderLevel,
         )
         .toList();
     final lowStockCount = warehouseItems
@@ -338,6 +338,7 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
 
   Widget _buildInventoryItem(InventoryItem item) {
     final alertColor = _getAlertColor(item.alertLevel);
+    final isWarehouse = item.franchiseId == null;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -369,8 +370,8 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
                 children: [
                   Expanded(
                     child: _buildStockInfo(
-                      'Current Stock',
-                      '${item.quantity} ${item.unitOfMeasure}',
+                      isWarehouse ? 'Available' : 'Current Stock',
+                      '${Formatters.quantity(item.availableQuantity)} ${item.unitOfMeasure}',
                       alertColor,
                     ),
                   ),
@@ -390,11 +391,18 @@ class _StaffInventoryScreenState extends State<StaffInventoryScreen>
                   ),
                 ],
               ),
+              if (isWarehouse) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'On hand ${Formatters.quantity(item.quantity)} · Reserved ${Formatters.quantity(item.reservedQuantity)} ${item.unitOfMeasure}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
               const SizedBox(height: 8),
               if (item.isLowStock)
                 LinearProgressIndicator(
                   value: item.reorderLevel > 0
-                      ? (item.quantity / item.reorderLevel).clamp(0.0, 1.0)
+                      ? (item.availableQuantity / item.reorderLevel).clamp(0.0, 1.0)
                       : 0,
                   backgroundColor: AppColors.divider,
                   valueColor: AlwaysStoppedAnimation<Color>(alertColor),

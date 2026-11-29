@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -125,32 +128,55 @@ void main() {
       );
     });
 
-    testWidgets('Successful login navigates to franchise dashboard', (
-      tester,
-    ) async {
-      tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      await tester.pumpWidget(buildTestApp(const FarmmantraApp()));
-      await tester.pumpAndSettle(const Duration(seconds: 5));
+    testWidgets(
+      'Successful Android login plays the intro before the dashboard',
+      (tester) async {
+        const introChannel = MethodChannel('farmmantra/intro');
+        final intro = Completer<void>();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        var playCalls = 0;
+        messenger.setMockMethodCallHandler(introChannel, (call) async {
+          expect(call.method, 'play');
+          playCalls++;
+          await intro.future;
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(introChannel, null),
+        );
+        tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await tester.pumpWidget(buildTestApp(const FarmmantraApp()));
+        await tester.pumpAndSettle(const Duration(seconds: 5));
 
-      await tester.enterText(
-        find.byType(TextFormField).first,
-        'franchise@farmmantra.co.ug',
-      );
-      await tester.enterText(find.byType(TextFormField).last, 'password123');
-      await tester.ensureVisible(find.text('Sign In'));
-      await tester.tap(find.text('Sign In'));
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pump(const Duration(seconds: 3));
+        await tester.enterText(
+          find.byType(TextFormField).first,
+          'franchise@farmmantra.co.ug',
+        );
+        await tester.enterText(find.byType(TextFormField).last, 'password123');
+        await tester.ensureVisible(find.text('Sign In'));
+        await tester.tap(find.text('Sign In'));
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 3));
 
-      expect(find.text('Dashboard'), findsAtLeastNWidgets(1));
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 2));
-    });
+        expect(playCalls, 1);
+        expect(find.text('Skip intro'), findsOneWidget);
+        expect(find.text('Dashboard'), findsNothing);
+
+        intro.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.text('Dashboard'), findsAtLeastNWidgets(1));
+        expect(playCalls, 1);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
 
     testWidgets('Login explains how to obtain an account', (tester) async {
       await tester.pumpWidget(buildTestApp(const FarmmantraApp()));

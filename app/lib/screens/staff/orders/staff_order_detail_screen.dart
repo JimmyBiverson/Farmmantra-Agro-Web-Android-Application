@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/enums/app_enums.dart';
+import '../../../core/refresh/auto_refresh_mixin.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../models/order.dart';
@@ -28,15 +30,34 @@ class StaffOrderDetailScreen extends StatefulWidget {
   State<StaffOrderDetailScreen> createState() => _StaffOrderDetailScreenState();
 }
 
-class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
+class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen>
+    with AutoRefreshMixin<StaffOrderDetailScreen> {
   Map<String, double> _adjustedQuantities = {};
 
   @override
   void initState() {
     super.initState();
+    startAutoRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<OrderProvider>().loadOrder(widget.orderId);
+      if (mounted) {
+        unawaited(context.read<OrderProvider>().loadOrder(widget.orderId));
+      }
     });
+  }
+
+  @override
+  Set<BusinessDataArea> get autoRefreshAreas => const {
+    BusinessDataArea.orders,
+    BusinessDataArea.payments,
+  };
+
+  @override
+  void onAutoRefresh() {
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      unawaited(
+        context.read<OrderProvider>().loadOrder(widget.orderId, silent: true),
+      );
+    }
   }
 
   @override
@@ -71,29 +92,41 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
           }
 
           final order = provider.selectedOrder;
-          if (order == null) {
+          if (order == null || order.id != widget.orderId) {
             return const ErrorView(message: 'Order not found');
           }
 
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildFranchiseHeader(order),
-                const SizedBox(height: 16),
-                _buildOrderItems(order),
-                const SizedBox(height: 16),
-                _buildFinancePaymentDetails(order),
-                const SizedBox(height: 16),
-                _buildOrderTotal(order),
-                const SizedBox(height: 16),
-                _buildStatusTimeline(order),
-                const SizedBox(height: 16),
-                _buildTraceability(order),
-                const SizedBox(height: 16),
-                _buildActionSection(order, provider),
-              ],
+          return RefreshIndicator(
+            onRefresh: () => provider.loadOrder(widget.orderId, silent: true),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildFranchiseHeader(order),
+                  const SizedBox(height: 16),
+                  _buildFinancePaymentDetails(order),
+                  if (provider.orderRefreshedAt != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Last updated ${Formatters.dateTime(provider.orderRefreshedAt)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  _buildOrderItems(order),
+                  const SizedBox(height: 16),
+                  _buildOrderTotal(order),
+                  const SizedBox(height: 16),
+                  _buildStatusTimeline(order),
+                  const SizedBox(height: 16),
+                  _buildTraceability(order),
+                  const SizedBox(height: 16),
+                  _buildActionSection(order, provider),
+                ],
+              ),
             ),
           );
         },
@@ -328,39 +361,37 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
   }
 
   Widget _buildStatusTimeline(Order order) {
-    final isDeliveryDeclined =
-        order.deliveryStatusEnum == DeliveryStatus.declined;
     final steps = [
       _TimelineStep('Placed', Icons.shopping_cart, true),
       _TimelineStep(
-        'Approved',
+        order.statusEnum == OrderStatus.declined ? 'Declined' : 'Approved',
         Icons.check_circle,
         order.statusEnum != OrderStatus.pending,
       ),
-      _TimelineStep(
-        'Payment Accepted',
-        Icons.verified,
-        order.isPaymentComplete,
-      ),
-      _TimelineStep(
-        'Out for Delivery',
-        Icons.local_shipping,
-        order.isDispatchComplete,
-      ),
-      _TimelineStep(
-        'Delivered',
-        Icons.assignment_turned_in,
-        order.isFullyCompleted,
-      ),
+      if (order.statusEnum != OrderStatus.declined) ...[
+        if (order.isCashOrder)
+          _TimelineStep(
+            order.paymentStatusLabel,
+            Icons.payments,
+            order.isPaymentComplete,
+          ),
+        _TimelineStep(
+          order.isDispatchComplete ? 'Dispatched' : 'Dispatch',
+          Icons.local_shipping,
+          order.isDispatchComplete,
+        ),
+        _TimelineStep(
+          order.deliveryProgress == 'delivery_declined'
+              ? 'Delivery declined'
+              : 'Franchise receipt',
+          Icons.assignment_turned_in,
+          const {
+            'received',
+            'delivery_declined',
+          }.contains(order.deliveryProgress),
+        ),
+      ],
     ];
-
-    if (order.statusEnum == OrderStatus.declined) {
-      steps[1] = _TimelineStep('Declined', Icons.cancel, true);
-    }
-
-    if (isDeliveryDeclined) {
-      steps[3] = _TimelineStep('Declined', Icons.cancel, true);
-    }
 
     return AppCard(
       child: Padding(
@@ -435,13 +466,42 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
   /// record exactly who confirmed, dispatched and received the order.
   Widget _buildTraceability(Order order) {
     final rows = <MapEntry<String, String>>[
+      if (order.createdAt != null || order.orderedByName != null)
+        MapEntry(
+          'Placed',
+          Formatters.milestone(order.createdAt, order.orderedByName, ''),
+        ),
+      if (order.approvedAt != null || order.approvedByName != null)
+        MapEntry(
+          'Approved',
+          Formatters.milestone(order.approvedAt, order.approvedByName, ''),
+        ),
+      if (order.dispatchedAt != null || order.dispatchedByName != null)
+        MapEntry(
+          'Dispatched',
+          Formatters.milestone(order.dispatchedAt, order.dispatchedByName, ''),
+        ),
+      if (order.arrivedAt != null || order.arrivedByName != null)
+        MapEntry(
+          'Arrived',
+          Formatters.milestone(order.arrivedAt, order.arrivedByName, ''),
+        ),
+      if (order.deliveryProgress == 'received')
+        MapEntry(
+          'Received',
+          Formatters.milestone(
+            order.deliveredAt,
+            order.receivedByName,
+            'Receipt confirmed',
+          ),
+        ),
       MapEntry(
         'Payment terms',
         order.isCashOrder ? 'Cash (pay before dispatch)' : 'Credit',
       ),
       if (order.dispatchMeansLabel != null)
         MapEntry(
-          'Dispatched by',
+          'Transport',
           '${order.dispatchMeansLabel}${order.dispatchVehicle != null && order.dispatchVehicle!.isNotEmpty ? ' · ${order.dispatchVehicle}' : ''}',
         ),
       if (order.dispatchRemarks != null && order.dispatchRemarks!.isNotEmpty)
@@ -547,7 +607,7 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (order.financeApproved) ...[
+        if (order.isCashOrder && order.canBeDispatched) ...[
           _buildPaymentVerifiedPanel(order),
           const SizedBox(height: 16),
         ],
@@ -555,7 +615,7 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
           _buildOutForDeliveryActions(order, provider)
         else if (canDispatch)
           _buildDispatchAction(order, provider)
-        else
+        else if (order.isCashOrder)
           _buildAwaitingPaymentInfo(order),
       ],
     );
@@ -665,24 +725,31 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
               children: [
                 const Icon(Icons.hourglass_top, color: AppColors.warning),
                 const SizedBox(width: 8),
-                Text(
-                  'Cash order — awaiting payment',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.warning,
+                Expanded(
+                  child: Text(
+                    order.fulfillmentLabel,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.warning,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'Dispatch is not yet allowed. The franchise partner must submit a '
-              'payment for this order, and Finance must verify AND accept '
-              '(approve) it before this order can be dispatched.',
+              order.dispatchBlocker ??
+                  'Finance must accept the full cash payment before dispatch.',
               style: Theme.of(
                 context,
               ).textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
             ),
+            if ((order.cashPaymentRemaining ?? 0) > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Remaining to match ${Formatters.currency(order.cashPaymentRemaining!)}',
+              ),
+            ],
             if (order.expectedDeliveryDate != null) ...[
               const SizedBox(height: 12),
               Text(
@@ -1135,10 +1202,13 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen> {
               ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            _buildDetailRow(
-              'Status',
-              payment?.statusEnum.displayName ?? order.paymentStatusLabel,
-            ),
+            _buildDetailRow('Fulfillment', order.fulfillmentLabel),
+            _buildDetailRow('Payment', order.paymentStatusLabel),
+            if (order.nextActionLabel != null)
+              _buildDetailRow('Next action', order.nextActionLabel!),
+            _buildDetailRow('Balance', Formatters.currency(order.balanceDue)),
+            if (order.paymentDueAt != null && order.balanceDue > 0)
+              _buildDetailRow('Due', Formatters.date(order.paymentDueAt)),
             if (payment != null) ...[
               _buildDetailRow('Amount', Formatters.currency(payment.amount)),
               _buildDetailRow(

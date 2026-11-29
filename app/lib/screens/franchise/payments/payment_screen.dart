@@ -63,13 +63,17 @@ class _PaymentScreenState extends State<PaymentScreen>
     final provider = context.read<PaymentProvider>();
     provider.loadPayments(silent: provider.payments.isNotEmpty);
     provider.loadAccountSummary(silent: provider.accountSummary != null);
-    context.read<OrderProvider>().loadOrders(
-      status: 'approved',
-      silent: context.read<OrderProvider>().orders.isNotEmpty,
-    );
     if (widget.preSelectedOrderIds != null) {
       _selectedOrderIds.addAll(widget.preSelectedOrderIds!);
     }
+    final orders = context.read<OrderProvider>();
+    orders.loadOrders(silent: orders.orders.isNotEmpty).then((_) {
+      if (mounted &&
+          _amountController.text.isEmpty &&
+          _selectedOrders.isNotEmpty) {
+        _amountController.text = _selectedOrdersTotal.toStringAsFixed(2);
+      }
+    });
   }
 
   @override
@@ -283,7 +287,13 @@ class _PaymentScreenState extends State<PaymentScreen>
     return context
         .read<OrderProvider>()
         .orders
-        .where((o) => o.statusEnum == OrderStatus.approved)
+        .where(
+          (o) =>
+              o.amountToPay > 0 &&
+              (o.statusEnum == OrderStatus.approved ||
+                  o.deliveryProgress == 'received') &&
+              o.deliveryProgress != 'delivery_declined',
+        )
         .toList();
   }
 
@@ -291,10 +301,7 @@ class _PaymentScreenState extends State<PaymentScreen>
       _approvedOrders.where((o) => _selectedOrderIds.contains(o.id)).toList();
 
   double get _selectedOrdersTotal =>
-      _selectedOrders.fold(0.0, (sum, o) => sum + o.displayedAmount);
-
-  double get _selectedOrdersTax =>
-      _selectedOrders.fold(0.0, (sum, o) => sum + o.taxAmount);
+      _selectedOrders.fold(0.0, (sum, o) => sum + o.amountToPay);
 
   Widget _buildApprovedOrdersSection() {
     final orders = _approvedOrders;
@@ -424,7 +431,7 @@ class _PaymentScreenState extends State<PaymentScreen>
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    Formatters.currency(order.displayedAmount),
+                    Formatters.currency(order.amountToPay),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -432,7 +439,7 @@ class _PaymentScreenState extends State<PaymentScreen>
                   ),
                   if (order.taxAmount > 0)
                     Text(
-                      'Tax ${Formatters.currency(order.taxAmount)}',
+                      'Invoice tax ${Formatters.currency(order.taxAmount)}',
                       style: const TextStyle(
                         fontSize: 10,
                         color: AppColors.textLight,
@@ -456,12 +463,11 @@ class _PaymentScreenState extends State<PaymentScreen>
       }
     });
     if (_selectedOrders.isNotEmpty) {
-      _amountController.text = _selectedOrdersTotal.toStringAsFixed(0);
+      _amountController.text = _selectedOrdersTotal.toStringAsFixed(2);
     }
   }
 
   Widget _buildOrderTotalsBreakdown() {
-    final subtotal = _selectedOrdersTotal - _selectedOrdersTax;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -470,13 +476,6 @@ class _PaymentScreenState extends State<PaymentScreen>
       ),
       child: Column(
         children: [
-          _breakdownRow('Subtotal (excl. tax)', subtotal),
-          const SizedBox(height: 4),
-          _breakdownRow(
-            'Tax (${_selectedOrders.length} order(s))',
-            _selectedOrdersTax,
-          ),
-          const Divider(height: 16),
           _breakdownRow(
             'Outstanding total',
             _selectedOrdersTotal,

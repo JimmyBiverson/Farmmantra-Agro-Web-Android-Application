@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/api_service.dart';
+import '../core/refresh/auto_refresh_mixin.dart';
 import '../models/notification.dart';
 import '../providers/notification_provider.dart';
 import '../screens/shared/notifications/notification_screen.dart';
@@ -222,6 +223,14 @@ class NotificationService with WidgetsBindingObserver {
     bool background = false,
   }) async {
     if (!_native) return;
+    if (message.data['type'] == 'business_data_changed') {
+      if (!background &&
+          _userId != null &&
+          message.data['workspace_user_id']?.toString() == _userId) {
+        BusinessDataRefresh.publish(message.data['area']?.toString());
+      }
+      return;
+    }
     final preferences = await SharedPreferences.getInstance();
     if (background) await preferences.reload();
     final userId = message.data['user_id']?.toString();

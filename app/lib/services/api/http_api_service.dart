@@ -691,7 +691,7 @@ class HttpApiService implements ApiService {
       adjustmentNotes: o['adjustment_notes'],
       expectedDeliveryDate: _parseDate(o['expected_delivery_date']),
       deliveredAt: _parseDate(
-        o['delivered_at'] ?? o['completed_at'] ?? o['received_at'],
+        o['received_at'] ?? o['delivered_at'] ?? o['completed_at'],
       ),
       createdAt: _parseDate(o['created_at'] ?? ''),
       updatedAt: _parseDate(o['updated_at'] ?? ''),
@@ -705,6 +705,12 @@ class HttpApiService implements ApiService {
           : Formatters.toInt(o['payment_accepted_count'] ?? 0),
       paymentTerms: o['payment_terms']?.toString() ?? 'credit',
       amountPaid: Formatters.toDouble(o['amount_paid']),
+      reportedBalanceDue: o['balance_due'] == null
+          ? null
+          : Formatters.toDouble(o['balance_due']),
+      cashPaymentRemaining: o['cash_payment_remaining'] == null
+          ? null
+          : Formatters.toDouble(o['cash_payment_remaining']),
       receivedAmount: o['received_amount'] == null
           ? null
           : Formatters.toDouble(o['received_amount']),
@@ -716,10 +722,24 @@ class HttpApiService implements ApiService {
       closedAt: o['closed_at'] == null
           ? null
           : DateTime.tryParse(o['closed_at'].toString()),
+      paymentDueAt: _parseDate(o['payment_due_at']),
+      fulfillmentStatus: o['fulfillment_status']?.toString(),
+      settlementStatus: o['settlement_status']?.toString(),
+      dispatchAllowed: o['can_dispatch'] == null
+          ? null
+          : _isTruthy(o['can_dispatch']),
+      dispatchBlocker: o['dispatch_blocker']?.toString(),
       dispatchMeans: o['dispatch_means']?.toString(),
       dispatchVehicle: o['dispatch_vehicle']?.toString(),
       dispatchRemarks: o['dispatch_remarks']?.toString(),
       dispatchedAt: _parseDate(o['dispatched_at']),
+      arrivedAt: _parseDate(o['arrived_at']),
+      orderedByName: Order.actorName(o['ordered_by_user']),
+      approvedByName: Order.actorName(o['approved_by_user']),
+      dispatchedByName: Order.actorName(o['dispatched_by_user']),
+      arrivedByName: Order.actorName(o['arrival_reported_by_user']),
+      receivedByName: Order.actorName(o['delivery_confirmed_by_user']),
+      nextAction: o['next_action']?.toString(),
       approvalSignature: o['approval_signature']?.toString(),
       dispatchSignature: o['dispatch_signature']?.toString(),
       deliverySignature: o['delivery_signature']?.toString(),
@@ -901,12 +921,18 @@ class HttpApiService implements ApiService {
       }
     }
 
-    final qty = Formatters.toDouble(i['quantity']);
+    final qty = Formatters.toDouble(i['physical_on_hand'] ?? i['quantity']);
+    final reserved = isWarehouse
+        ? Formatters.toDouble(i['reserved_quantity'])
+        : 0.0;
+    final available = isWarehouse && i['available_quantity'] != null
+        ? Formatters.toDouble(i['available_quantity'])
+        : qty - reserved;
     final reorder = Formatters.toDouble(i['reorder_level']);
     InventoryAlertLevel alertLevel = InventoryAlertLevel.normal;
-    if (qty <= 0) {
+    if (available <= 0) {
       alertLevel = InventoryAlertLevel.outOfStock;
-    } else if (qty <= reorder) {
+    } else if (available <= reorder) {
       alertLevel = InventoryAlertLevel.low;
     }
 
@@ -922,6 +948,8 @@ class HttpApiService implements ApiService {
       productName: productName,
       categoryName: categoryName,
       quantity: qty,
+      reservedQuantity: reserved,
+      availableQuantity: available,
       unitOfMeasure: unitOfMeasure,
       unitCost: unitCost,
       totalValue: totalVal,

@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:http/http.dart' as http;
 import '../core/enums/user_role.dart';
 import '../core/exceptions/app_exception.dart';
@@ -22,6 +23,7 @@ class AuthProvider extends ChangeNotifier {
   String? _token;
   bool _isLoading = false;
   bool _isInitialized = false;
+  bool _introPending = false;
   String? _error;
 
   User? get user => _user;
@@ -29,6 +31,7 @@ class AuthProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get isInitialized => _isInitialized;
   bool get isAuthenticated => _token != null && _user != null;
+  bool get introPending => isAuthenticated && _introPending;
   String? get error => _error;
   UserRole? get userRole => _user?.role;
 
@@ -39,6 +42,32 @@ class AuthProvider extends ChangeNotifier {
 
   void _syncRole(UserRole? role) {
     _apiService.setUserRole(role?.name);
+  }
+
+  void _enterAuthenticatedSession(User user) {
+    _introPending = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    if (!_introPending) unawaited(_registerDevice(user.id));
+  }
+
+  Future<void> _registerDevice(String userId) async {
+    try {
+      await NotificationService().registerAuthenticatedDevice(userId);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (isAuthenticated && _user?.id == userId && !introPending) {
+          NotificationService().openPendingNotification();
+        }
+      });
+    } catch (error) {
+      debugPrint('Device notification setup unavailable: $error');
+    }
+  }
+
+  void completeIntro() {
+    final user = _user;
+    if (!introPending || user == null) return;
+    _introPending = false;
+    notifyListeners();
+    unawaited(_registerDevice(user.id));
   }
 
   Future<void> initialize() async {
@@ -53,9 +82,7 @@ class AuthProvider extends ChangeNotifier {
         _user = await _apiService.getProfile();
         _syncRole(_user?.role);
         final user = _user;
-        if (user != null) {
-          await NotificationService().registerAuthenticatedDevice(user.id);
-        }
+        if (user != null) _enterAuthenticatedSession(user);
       }
     } catch (e) {
       // Token invalid or network error — clear and proceed to login
@@ -64,6 +91,7 @@ class AuthProvider extends ChangeNotifier {
       _syncToken(null);
       _syncRole(null);
       _user = null;
+      _introPending = false;
     } finally {
       final remaining = 850 - startup.elapsedMilliseconds;
       if (remaining > 0) {
@@ -81,18 +109,18 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       final response = await _apiService.login(email, password);
-      final token = response['token'] as String?;
-      _syncToken(token);
-
-      _user = User.fromJson(response['user']);
-      _syncRole(_user?.role);
-
-      await _storage.saveToken(token!);
+      final token = response['token'] as String;
+      final user = User.fromJson(response['user']);
+      await _storage.saveToken(token);
       if (response['refresh_token'] != null) {
         await _storage.saveRefreshToken(response['refresh_token']);
       }
       await _storage.saveUser(response['user']);
-      await NotificationService().registerAuthenticatedDevice(_user!.id);
+
+      _syncToken(token);
+      _user = user;
+      _syncRole(user.role);
+      _enterAuthenticatedSession(user);
 
       _isLoading = false;
       notifyListeners();
@@ -145,6 +173,7 @@ class AuthProvider extends ChangeNotifier {
     }
 
     _user = null;
+    _introPending = false;
     _syncToken(null);
     _syncRole(null);
     _error = null;

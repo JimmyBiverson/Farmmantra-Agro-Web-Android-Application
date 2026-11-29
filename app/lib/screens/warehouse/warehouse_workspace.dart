@@ -5,11 +5,30 @@ import '../../features/operations/presentation/returns_screen.dart';
 import '../staff/inventory/staff_inventory_screen.dart';
 import '../staff/orders/staff_order_list_screen.dart';
 import '../../features/operations/presentation/workspace_ui.dart';
+import 'warehouse_receiving_screen.dart';
 
 RoleWorkspace warehouseWorkspace() => RoleWorkspace(
   'Warehouse',
   'A clear path from stock arrival to franchise delivery.',
   [
+    WorkspaceAction(
+      'Stock In',
+      'Receive imports and local purchases',
+      Icons.move_to_inbox_outlined,
+      (_) => const WorkspacePage(
+        title: 'Stock In',
+        child: WarehouseReceivingScreen(),
+      ),
+    ),
+    WorkspaceAction(
+      'Receipt history',
+      'Review goods received at the central warehouse',
+      Icons.receipt_long_outlined,
+      (_) => const WorkspacePage(
+        title: 'Warehouse receipts',
+        child: WarehouseReceiptHistory(),
+      ),
+    ),
     WorkspaceAction(
       'Stock IN & OUT',
       'View central warehouse and franchise inventory',

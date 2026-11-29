@@ -28,14 +28,28 @@ class Order {
   /// 'credit' (pay later, within credit limit) or 'cash' (pay before dispatch).
   final String paymentTerms;
   final double amountPaid;
+  final double? reportedBalanceDue;
+  final double? cashPaymentRemaining;
   final double? receivedAmount;
   final DateTime? closedAt;
+  final DateTime? paymentDueAt;
+  final String? fulfillmentStatus;
+  final String? settlementStatus;
+  final bool? dispatchAllowed;
+  final String? dispatchBlocker;
   final String? reviewStage;
   final List<Map<String, dynamic>> reviewHistory;
   final String? dispatchMeans;
   final String? dispatchVehicle;
   final String? dispatchRemarks;
   final DateTime? dispatchedAt;
+  final DateTime? arrivedAt;
+  final String? orderedByName;
+  final String? approvedByName;
+  final String? dispatchedByName;
+  final String? arrivedByName;
+  final String? receivedByName;
+  final String? nextAction;
   final String? approvalSignature;
   final String? dispatchSignature;
   final String? deliverySignature;
@@ -69,14 +83,28 @@ class Order {
     this.paymentVerifiedCount = 0,
     this.paymentTerms = 'credit',
     this.amountPaid = 0,
+    this.reportedBalanceDue,
+    this.cashPaymentRemaining,
     this.receivedAmount,
     this.closedAt,
+    this.paymentDueAt,
+    this.fulfillmentStatus,
+    this.settlementStatus,
+    this.dispatchAllowed,
+    this.dispatchBlocker,
     this.reviewStage,
     this.reviewHistory = const [],
     this.dispatchMeans,
     this.dispatchVehicle,
     this.dispatchRemarks,
     this.dispatchedAt,
+    this.arrivedAt,
+    this.orderedByName,
+    this.approvedByName,
+    this.dispatchedByName,
+    this.arrivedByName,
+    this.receivedByName,
+    this.nextAction,
     this.approvalSignature,
     this.dispatchSignature,
     this.deliverySignature,
@@ -95,9 +123,15 @@ class Order {
   bool get isCashOrder => paymentTerms == 'cash';
 
   double get balanceDue {
-    final due = (receivedAmount ?? totalAmount) - amountPaid;
+    final due =
+        reportedBalanceDue ??
+        ((receivedAmount ?? displayedAmount) - amountPaid);
     return due > 0 ? due : 0;
   }
+
+  double get amountToPay => isCashOrder && deliveryProgress != 'received'
+      ? cashPaymentRemaining ?? balanceDue
+      : balanceDue;
 
   String? get dispatchMeansLabel => dispatchMeans == null
       ? null
@@ -105,17 +139,64 @@ class Order {
 
   /// Dispatched (or arrived) but not yet accepted by the franchise.
   bool get awaitingFranchiseAcceptance =>
-      status != 'declined' &&
-      (deliveryStatus == 'out_for_delivery' || deliveryStatus == 'delivered');
+      deliveryProgress == 'in_transit' || deliveryProgress == 'arrived';
 
   /// Credit orders can be dispatched once approved; cash orders need an
   /// accepted payment first.
   bool get canBeDispatched =>
-      status == 'approved' &&
-      !isOutForDelivery &&
-      deliveryStatus != 'delivered' &&
-      deliveryStatus != 'confirmed' &&
-      (!isCashOrder || financeApproved);
+      dispatchAllowed ?? deliveryProgress == 'ready_for_dispatch';
+
+  String get deliveryProgress =>
+      fulfillmentStatus ??
+      switch (deliveryStatus) {
+        'confirmed' => 'received',
+        'delivered' => 'arrived',
+        'out_for_delivery' => 'in_transit',
+        'delivery_declined' => 'delivery_declined',
+        _ => switch (status) {
+          'declined' || 'cancelled' => 'declined',
+          'delivered' => 'received',
+          'approved' =>
+            isCashOrder && !isPaymentReady
+                ? 'awaiting_payment'
+                : 'ready_for_dispatch',
+          _ => 'pending_review',
+        },
+      };
+
+  String get fulfillmentLabel => switch (deliveryProgress) {
+    'declined' => 'Declined',
+    'awaiting_payment' => 'Awaiting cash payment',
+    'ready_for_dispatch' => 'Ready for dispatch',
+    'in_transit' => 'In transit',
+    'arrived' => 'Arrived · confirm receipt',
+    'received' => 'Received',
+    'delivery_declined' => 'Delivery declined',
+    _ => 'Under review',
+  };
+
+  String? get nextActionLabel => switch (nextAction) {
+    'await_review' => switch (reviewStage) {
+      'sales_head' => 'Sales Head reviews this order',
+      'admin' => 'Admin reviews this order',
+      'warehouse' => 'Warehouse accepts this order',
+      _ => 'Awaiting order review',
+    },
+    'submit_payment' => 'Franchise submits payment',
+    'finance_verify' => 'Finance verifies the payment',
+    'finance_accept' => 'Finance accepts the verified payment',
+    'provide_payment_info' =>
+      'Franchise provides the requested payment evidence',
+    'dispatch' => 'Warehouse dispatches the order',
+    'await_delivery' => 'Warehouse updates the delivery status',
+    'confirm_receipt' => 'Franchise confirms the quantities received',
+    'pay_balance' => 'Franchise settles the remaining balance',
+    'resolve_delivery_issue' => 'Warehouse reviews the delivery issue',
+    _ => null,
+  };
+
+  static String? actorName(Object? actor) =>
+      actor is Map ? actor['name']?.toString() : null;
 
   DeliveryStatus get deliveryStatusEnum {
     switch (deliveryStatus) {
@@ -242,7 +323,7 @@ class Order {
       adjustmentNotes: json['adjustment_notes'],
       expectedDeliveryDate: _parseDate(json['expected_delivery_date']),
       deliveredAt: _parseDate(
-        json['delivered_at'] ?? json['completed_at'] ?? json['received_at'],
+        json['received_at'] ?? json['delivered_at'] ?? json['completed_at'],
       ),
       createdAt: _parseDate(json['created_at']) ?? DateTime.now(),
       updatedAt: _parseDate(json['updated_at']) ?? DateTime.now(),
@@ -258,10 +339,23 @@ class Order {
       ),
       paymentTerms: json['payment_terms']?.toString() ?? 'credit',
       amountPaid: _toDouble(json['amount_paid']),
+      reportedBalanceDue: json['balance_due'] == null
+          ? null
+          : _toDouble(json['balance_due']),
+      cashPaymentRemaining: json['cash_payment_remaining'] == null
+          ? null
+          : _toDouble(json['cash_payment_remaining']),
       receivedAmount: json['received_amount'] == null
           ? null
           : _toDouble(json['received_amount']),
       closedAt: _parseDate(json['closed_at']),
+      paymentDueAt: _parseDate(json['payment_due_at']),
+      fulfillmentStatus: json['fulfillment_status']?.toString(),
+      settlementStatus: json['settlement_status']?.toString(),
+      dispatchAllowed: json['can_dispatch'] == null
+          ? null
+          : _isTruthy(json['can_dispatch']),
+      dispatchBlocker: json['dispatch_blocker']?.toString(),
       reviewStage: json['review_stage']?.toString(),
       reviewHistory: (json['review_history'] as List? ?? [])
           .whereType<Map>()
@@ -271,6 +365,13 @@ class Order {
       dispatchVehicle: json['dispatch_vehicle']?.toString(),
       dispatchRemarks: json['dispatch_remarks']?.toString(),
       dispatchedAt: _parseDate(json['dispatched_at']),
+      arrivedAt: _parseDate(json['arrived_at']),
+      orderedByName: actorName(json['ordered_by_user']),
+      approvedByName: actorName(json['approved_by_user']),
+      dispatchedByName: actorName(json['dispatched_by_user']),
+      arrivedByName: actorName(json['arrival_reported_by_user']),
+      receivedByName: actorName(json['delivery_confirmed_by_user']),
+      nextAction: json['next_action']?.toString(),
       approvalSignature: json['approval_signature']?.toString(),
       dispatchSignature: json['dispatch_signature']?.toString(),
       deliverySignature: json['delivery_signature']?.toString(),
@@ -278,30 +379,46 @@ class Order {
     );
   }
 
-  /// True when Finance has fully ACCEPTED (approved) a payment for this order.
+  /// Payment evidence comes from Finance or the account, independent of delivery.
   bool get financeApproved =>
       paymentVerifiedCount > 0 ||
-      isPaymentReady ||
-      deliveryStatusEnum == DeliveryStatus.outForDelivery ||
-      deliveryStatusEnum == DeliveryStatus.delivered ||
-      statusEnum == OrderStatus.delivered;
+      amountPaid > 0 ||
+      settlementStatus == 'settled' ||
+      settlementStatus == null && isPaymentReady;
 
   bool get isFullyCompleted =>
       statusEnum == OrderStatus.delivered ||
       deliveryStatusEnum == DeliveryStatus.delivered ||
       deliveryStatusEnum == DeliveryStatus.confirmed;
 
-  bool get isPaymentComplete => isFullyCompleted || financeApproved;
+  bool get isPaymentComplete => settlementStatus == null
+      ? financeApproved && balanceDue <= 0
+      : settlementStatus == 'settled';
 
-  bool get isDispatchComplete => isFullyCompleted || isOutForDelivery;
+  bool get isDispatchComplete => const {
+    'in_transit',
+    'arrived',
+    'received',
+    'delivery_declined',
+  }.contains(deliveryProgress);
 
   /// Payment status summary for this order.
   String get paymentStatusLabel {
-    if (financeApproved) return 'Approved by Finance';
-    if (deliveryStatusEnum == DeliveryStatus.pending) {
-      return 'Awaiting Finance Approval';
-    }
-    return deliveryStatusEnum.displayName;
+    return switch (settlementStatus) {
+      'settled' => 'Paid in full',
+      'pending_verification' => 'Awaiting Finance verification',
+      'verified_pending_acceptance' => 'Awaiting Finance acceptance',
+      'payment_info_requested' => 'Payment evidence requested',
+      'partially_paid' => 'Partially paid',
+      'payment_rejected' => 'Payment rejected',
+      'unpaid' => isCashOrder ? 'Unpaid' : 'On credit',
+      _ =>
+        financeApproved
+            ? (balanceDue > 0 && amountPaid > 0
+                  ? 'Partially paid'
+                  : 'Approved by Finance')
+            : (isCashOrder ? 'Unpaid' : 'On credit'),
+    };
   }
 
   int get totalItems => items.fold(0, (sum, item) => sum + item.quantity);

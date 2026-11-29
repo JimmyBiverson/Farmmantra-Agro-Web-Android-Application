@@ -106,6 +106,8 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
     final alerts = [...inventory.outOfStockItems, ...inventory.lowStockItems];
     final overdue = Formatters.toNum(_summary?['overdue_amount']);
     final oldestDays = _summary?['oldest_outstanding_days'];
+    final availableCredit = _summary?['available_credit'];
+    final committedCredit = _summary?['committed_credit'];
     final month = _achievement('monthly');
     final paymentToday = _summary?['payments_today'];
     final paymentMonth = _summary?['payments_month'];
@@ -229,6 +231,14 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
             ),
           ],
         ),
+        if (availableCredit != null)
+          DashboardLink(
+            icon: Icons.credit_score_outlined,
+            title: 'Available credit',
+            value: _money(availableCredit),
+            subtitle: 'Open credit orders · ${_money(committedCredit)}',
+            onTap: statement,
+          ),
         if (overdue > 0)
           DashboardLink(
             icon: Icons.warning_amber_rounded,
