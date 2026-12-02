@@ -19,6 +19,7 @@ use App\Services\ActivityLogger;
 use App\Services\CreditNoteService;
 use App\Services\LedgerService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class AccountsController extends Controller
 {
@@ -36,9 +37,12 @@ class AccountsController extends Controller
 
     public function acceptTerms(Request $request)
     {
-        $request->validate(['accept' => 'accepted'], ['accept.accepted' => 'Please tick the box to confirm you have read and accept the terms.']);
+        $request->validate(['accept' => 'accepted', 'version' => 'sometimes|required|integer|min:1'], ['accept.accepted' => 'Please tick the box to confirm you have read and accept the terms.']);
         $user = $request->user();
         $version = (int) Setting::get('terms_version', 1);
+        if ($request->filled('version') && $request->integer('version') !== $version) {
+            throw ValidationException::withMessages(['accept' => 'The terms have changed. Read the current version before accepting.']);
+        }
         $user->update(['terms_accepted_at' => now(), 'terms_version' => $version]);
         ActivityLogger::log('terms.accepted', "{$user->name} accepted terms & conditions v{$version}", $user, $user->id);
 

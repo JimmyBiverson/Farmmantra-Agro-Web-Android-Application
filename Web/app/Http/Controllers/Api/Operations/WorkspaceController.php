@@ -72,8 +72,11 @@ class WorkspaceController extends Controller
         $unpaid = (clone $orders)->whereNotNull('received_at')->whereRaw('COALESCE(received_amount, total_amount) > amount_paid');
         $due = (clone $unpaid)->where('received_at', '<=', now()->subDays(15))->get(['id', 'order_number', 'franchise_id', 'total_amount', 'amount_paid', 'received_amount', 'received_at']);
         $oldestOutstanding = $actor->isFranchisePartner() ? (clone $unpaid)->min('received_at') : null;
-        $expenses = OperationRequest::where('type', 'expense')->where('status', 'approved')->whereBetween('entry_date', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()]);
-        $budget = OperationRequest::where('type', 'budget')->whereBetween('entry_date', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()])->sum('amount');
+        $startOfMonth = now()->startOfMonth();
+        $monthlyRequests = OperationRequest::where('entry_date', '>=', $startOfMonth->toDateString())
+            ->where('entry_date', '<', $startOfMonth->copy()->addMonth()->toDateString());
+        $expenses = (clone $monthlyRequests)->where('type', 'expense')->where('status', 'approved');
+        $budget = (clone $monthlyRequests)->where('type', 'budget')->sum('amount');
         if (! $actor->isAdmin() && ! $actor->isFinance()) {
             $expenses->where('user_id', $actor->id);
             $budget = null;

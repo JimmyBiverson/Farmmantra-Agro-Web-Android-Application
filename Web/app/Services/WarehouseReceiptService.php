@@ -91,6 +91,15 @@ class WarehouseReceiptService
                 BusinessDataChanged::publish('stock');
             }
 
+            NotificationService::sendToAdministrators(
+                $actor,
+                'Stock receipt — '.$receipt->receipt_number,
+                $actor->name.' recorded an inbound warehouse receipt.',
+                'inventory',
+                WarehouseReceipt::class,
+                $receipt->id,
+            );
+
             return $receipt->loadDetails();
         }, 3);
     }
@@ -212,6 +221,17 @@ class WarehouseReceiptService
                 BusinessDataChanged::publish('stock');
             }
 
+            $recipients = User::activeAdministrators()->pluck('id')
+                ->push($receipt->received_by)->reject(fn ($id) => (int) $id === $actor->id);
+            NotificationService::send(
+                $recipients->all(),
+                'Stock receipt reversed — '.$receipt->receipt_number,
+                $actor->name.' reversed the warehouse receipt.',
+                'inventory',
+                WarehouseReceipt::class,
+                $receipt->id,
+            );
+
             return $receipt->loadDetails();
         }, 3);
     }
@@ -243,6 +263,14 @@ class WarehouseReceiptService
             if ($difference > 0) {
                 self::deductLots($productId, $difference);
                 StockMovement::log('adjustment', $productId, -$difference, 0, WarehouseInventory::class, $stock->id, $reason, $actor->id);
+                NotificationService::sendToAdministrators(
+                    $actor,
+                    'Warehouse stock adjusted',
+                    $actor->name.' reduced recorded stock for a warehouse item.',
+                    'inventory',
+                    WarehouseInventory::class,
+                    $stock->id,
+                );
             }
             if ($changed) {
                 BusinessDataChanged::publish('stock');

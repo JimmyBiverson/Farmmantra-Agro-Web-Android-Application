@@ -27,7 +27,7 @@ class DeliverBusinessDataChange implements ShouldQueue
             'payments' => ['System Administrator', 'Finance Department', 'Operations Manager'],
         };
 
-        User::query()->where('is_active', true)->where(function (Builder $audience) use ($roles): void {
+        User::canReceiveNotifications()->where(function (Builder $audience) use ($roles): void {
             $audience->whereHas('role', fn (Builder $role) => $role->whereIn('name', $roles));
             if ($this->franchiseId) {
                 $audience->orWhere(fn (Builder $members) => $members

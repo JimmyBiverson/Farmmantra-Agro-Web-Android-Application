@@ -386,6 +386,7 @@ class NovemberRequirementsTest extends TestCase
 
     public function test_expense_totals_only_count_finance_approved_entries_against_monthly_budget(): void
     {
+        $this->travelTo(now()->endOfMonth()->startOfDay());
         $this->login('franchise');
         $id = $this->postJson('/api/v1/operations/requests', ['type' => 'expense', 'title' => 'Fuel', 'amount' => 100, 'entry_date' => today()->toDateString(), 'details' => ['notes' => 'Daily expense']])->assertCreated()->json('data.id');
         $this->login('admin');

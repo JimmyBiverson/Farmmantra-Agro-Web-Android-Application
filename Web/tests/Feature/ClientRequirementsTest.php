@@ -374,15 +374,19 @@ class ClientRequirementsTest extends TestCase
         Sanctum::actingAs($this->gulu->fresh());
         $this->getJson('/api/me')->assertOk()->assertJsonPath('user.needs_terms_acceptance', true);
         $this->getJson('/api/franchise/orders')->assertForbidden()->assertJsonPath('code', 'terms_required');
-        $this->getJson('/api/terms')->assertOk()->assertJsonPath('data.needs_acceptance', true);
-        $this->postJson('/api/terms/accept', ['accept' => true])->assertOk();
+        $version = $this->getJson('/api/terms')->assertOk()->assertJsonPath('data.needs_acceptance', true)->json('data.version');
+        $this->postJson('/api/terms/accept', ['accept' => true, 'version' => $version + 1])->assertUnprocessable()->assertJsonValidationErrors('accept');
+        $this->getJson('/api/franchise/orders')->assertForbidden()->assertJsonPath('code', 'terms_required');
+        $this->postJson('/api/terms/accept', ['accept' => true, 'version' => $version])->assertOk();
         $this->getJson('/api/franchise/orders')->assertOk();
 
         // Web: redirected to the terms page until accepted.
         $this->kampala->update(['terms_accepted_at' => null]);
         $this->actingAs($this->kampala->fresh())->get('/dashboard')->assertRedirect(route('web.terms.show'));
         $this->get(route('web.terms.show'))->assertOk();
-        $this->post(route('web.terms.accept'), ['accept' => '1'])->assertRedirect(route('web.dashboard'));
+        $this->from(route('web.terms.show'))->post(route('web.terms.accept'), ['accept' => '1', 'version' => $version + 1])
+            ->assertRedirect(route('web.terms.show'))->assertSessionHasErrors('accept');
+        $this->post(route('web.terms.accept'), ['accept' => '1', 'version' => $version])->assertRedirect(route('web.dashboard'));
         $this->get('/dashboard')->assertOk();
 
         // Publishing a new version requires re-acceptance.

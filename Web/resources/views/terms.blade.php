@@ -13,6 +13,7 @@
     @if($needsAcceptance)
     <form method="POST" action="{{ route('web.terms.accept') }}" class="fm-stack mt-4">
         @csrf
+        <input type="hidden" name="version" value="{{ $version }}">
         <label class="fm-check"><input type="checkbox" name="accept" value="1" required> I have read and I accept these terms and conditions.</label>
         @error('accept')<div class="fm-err">{{ $message }}</div>@enderror
         <div class="fm-row">

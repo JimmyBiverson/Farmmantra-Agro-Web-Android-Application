@@ -127,7 +127,8 @@ class RequestController extends Controller
 
             return $record;
         });
-        NotificationService::send([$result->user_id], 'Submission '.$result->status, $result->number.' · '.$result->title, 'system', OperationRequest::class, $result->id, 'operations/requests');
+        $recipients = User::activeAdministrators()->whereKeyNot($request->user()->id)->pluck('id')->push($result->user_id);
+        NotificationService::send($recipients->all(), 'Submission '.$result->status, $result->number.' · '.$result->title, 'system', OperationRequest::class, $result->id, 'operations/requests');
 
         return response()->json(['data' => $result]);
     }

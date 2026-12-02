@@ -199,9 +199,9 @@ function resetPassword(userId, userName) {
 }
 
 document.addEventListener('click', function (event) {
-    const button = event.target.closest('[data-toggle-password]');
+    const button = event.target instanceof Element && event.target.closest('[data-toggle-password]');
     if (!button) return;
     togglePasswordVisibility(button.dataset.togglePassword);
-});
+}, { capture: true });
 </script>
 @endpush

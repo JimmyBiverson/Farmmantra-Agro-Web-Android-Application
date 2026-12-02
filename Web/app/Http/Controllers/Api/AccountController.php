@@ -12,6 +12,7 @@ use App\Services\LedgerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Terms & conditions, account statements, stock reports and printable
@@ -34,9 +35,12 @@ class AccountController extends Controller
 
     public function acceptTerms(Request $request): JsonResponse
     {
-        $request->validate(['accept' => 'accepted']);
+        $request->validate(['accept' => 'accepted', 'version' => 'sometimes|required|integer|min:1']);
         $user = $request->user();
         $version = (int) Setting::get('terms_version', 1);
+        if ($request->filled('version') && $request->integer('version') !== $version) {
+            throw ValidationException::withMessages(['accept' => 'The terms have changed. Read the current version before accepting.']);
+        }
         $user->update(['terms_accepted_at' => now(), 'terms_version' => $version]);
         ActivityLogger::log('terms.accepted', "{$user->name} accepted terms & conditions v{$version}", $user, $user->id);
 

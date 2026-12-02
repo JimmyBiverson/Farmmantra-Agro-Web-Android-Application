@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\SupportTicket;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -45,6 +46,16 @@ class SupportTicketController extends Controller
             'status' => 'open',
             'message' => $request->message,
         ]);
+
+        NotificationService::sendToAdministrators(
+            $user,
+            'Support ticket — '.$ticket->ticket_number,
+            $user->name.' opened a support ticket.',
+            'support',
+            SupportTicket::class,
+            $ticket->id,
+            'support/tickets',
+        );
 
         return response()->json([
             'message' => 'Support ticket created successfully.',

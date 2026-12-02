@@ -65,6 +65,26 @@ class NotificationService
         }
     }
 
+    public static function sendToAdministrators(
+        User $actor,
+        string $title,
+        string $message,
+        string $type,
+        string $referenceType,
+        int $referenceId,
+        ?string $route = null,
+    ): void {
+        self::send(
+            User::activeAdministrators()->whereKeyNot($actor->id)->pluck('id')->all(),
+            $title,
+            $message,
+            $type,
+            $referenceType,
+            $referenceId,
+            $route,
+        );
+    }
+
     /**
      * Respect the user's opt-in preferences when they have been configured.
      */

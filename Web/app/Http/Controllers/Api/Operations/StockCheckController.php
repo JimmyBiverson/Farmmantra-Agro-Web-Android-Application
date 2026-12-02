@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Franchise;
 use App\Models\FranchiseInventory;
 use App\Models\Product;
+use App\Services\NotificationService;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -93,12 +94,20 @@ class StockCheckController extends Controller
             $lines[] = [...$line, 'system' => $expected, 'difference' => $difference];
         }
         DB::transaction(function () use ($request, $snapshot, $lines, $counted) {
-            Franchise::whereKey($snapshot['franchise'])->lockForUpdate()->firstOrFail();
+            $outlet = Franchise::whereKey($snapshot['franchise'])->lockForUpdate()->firstOrFail();
             if (DB::table('stock_checks')->where('submission_id', $snapshot['id'])->exists()) {
                 return;
             }
             $proof = $request->file('photo')?->storeAs('stock-checks', $snapshot['id'].'.jpg', 'local');
             DB::table('stock_checks')->insert(['submission_id' => $snapshot['id'], 'franchise_id' => $snapshot['franchise'], 'user_id' => $request->user()->id, 'counted_at' => $counted, 'lines' => json_encode($lines), 'photo' => $proof, 'photo_location' => $proof ? json_encode($request->only('latitude', 'longitude', 'captured_at')) : null, 'created_at' => now(), 'updated_at' => now()]);
+            NotificationService::sendToAdministrators(
+                $request->user(),
+                'Stock check submitted',
+                $request->user()->name.' submitted a stock count for '.$outlet->name.'.',
+                'inventory',
+                Franchise::class,
+                $outlet->id,
+            );
         });
 
         return response()->json(['saved' => true]);

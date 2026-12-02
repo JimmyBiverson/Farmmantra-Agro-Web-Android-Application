@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\District;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -72,6 +73,15 @@ class CustomerController extends Controller
             'created_by' => $request->user()->id,
             'is_active' => true,
         ]);
+
+        NotificationService::sendToAdministrators(
+            $request->user(),
+            'Customer registered',
+            $franchise->name.' registered a customer.',
+            'system',
+            Customer::class,
+            $customer->id,
+        );
 
         return response()->json(['message' => 'Customer created successfully.', 'data' => $customer->load('district:id,name')], 201);
     }

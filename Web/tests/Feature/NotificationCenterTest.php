@@ -139,4 +139,22 @@ class NotificationCenterTest extends TestCase
         $this->actingAs($other, 'sanctum')->deleteJson('/api/v1/device-token', $token)->assertOk();
         $this->assertNull($other->fresh()->fcm_token);
     }
+
+    public function test_an_app_support_ticket_appears_in_the_admin_notification_center_only(): void
+    {
+        $role = Role::create(['name' => 'System Administrator', 'guard_name' => 'web']);
+        $admin = User::factory()->create(['role_id' => $role->id, 'is_active' => true]);
+        $author = User::factory()->create(['is_active' => true]);
+        $unrelated = User::factory()->create(['is_active' => true]);
+
+        $ticket = $this->actingAs($author, 'sanctum')->postJson('/api/v1/support-tickets', [
+            'subject' => 'Delivery issue', 'category' => 'order', 'message' => 'Please review.',
+        ])->assertCreated()->json('data.ticket_number');
+
+        $this->assertFalse($author->notifications()->exists());
+        $this->assertFalse($unrelated->notifications()->exists());
+        $this->actingAs($admin, 'web')->getJson('/notifications/feed')->assertOk()
+            ->assertJsonPath('unread_count', 1)
+            ->assertJsonPath('notifications.0.title', 'Support ticket — '.$ticket);
+    }
 }

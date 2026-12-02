@@ -12,24 +12,50 @@ export function initializeWorkspace() {
     let currentDialog = null;
     let returnFocus = null;
     let scheduled = false;
+    let dialogFieldSequence = 0;
+    const dialogInert = new Set();
+
+    function isolateDialog(dialog) {
+        const outside = new Set();
+        for (let inside = dialog; inside && inside !== document.body; inside = inside.parentElement) {
+            for (const sibling of inside.parentElement.children) {
+                if (sibling !== inside && sibling instanceof HTMLElement) outside.add(sibling);
+            }
+        }
+        for (const element of dialogInert) {
+            if (!outside.has(element)) {
+                element.inert = false;
+                dialogInert.delete(element);
+            }
+        }
+        for (const element of outside) {
+            if (!element.inert) {
+                element.inert = true;
+                dialogInert.add(element);
+            }
+        }
+    }
+
     function synchronizeDialogs() {
         scheduled = false;
         const dialogs = [...document.querySelectorAll('.modal-overlay')].filter(dialog => getComputedStyle(dialog).display !== 'none' && dialog.getClientRects().length);
         const next = dialogs.at(-1) || null;
         const open = Boolean(next);
+        const previousFocus = document.activeElement;
         if (document.documentElement.classList.contains('fm-dialog-open') !== open) document.documentElement.classList.toggle('fm-dialog-open', open);
-        document.querySelectorAll('.main-content,.sidebar').forEach(element => { element.inert = open; });
+        isolateDialog(next);
         if (next !== currentDialog) {
+            currentDialog?.removeAttribute('aria-modal');
             if (next) {
-                returnFocus = currentDialog ? returnFocus : document.activeElement;
+                returnFocus = currentDialog ? returnFocus : previousFocus;
                 next.setAttribute('role', 'dialog');
                 next.setAttribute('aria-modal', 'true');
                 const heading = next.querySelector('h3');
                 if (heading) next.setAttribute('aria-label', heading.textContent.trim());
-                next.querySelectorAll('label:not([for])').forEach((label, index) => {
+                next.querySelectorAll('label:not([for])').forEach(label => {
                     const control = label.parentElement.querySelector('input,select,textarea');
                     if (control) {
-                        control.id ||= `fm-dialog-field-${index}`;
+                        control.id ||= `fm-dialog-field-${++dialogFieldSequence}`;
                         label.htmlFor = control.id;
                     }
                 });

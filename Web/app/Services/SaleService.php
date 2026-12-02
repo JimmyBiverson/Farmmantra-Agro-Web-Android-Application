@@ -104,6 +104,14 @@ class SaleService
 
         $sale->load(['customer', 'items.product']);
         ActivityLogger::saleCreated($sale);
+        NotificationService::sendToAdministrators(
+            $user,
+            'Sale recorded — '.$sale->sale_number,
+            $franchise->name.' recorded a new sale.',
+            'sale',
+            Sale::class,
+            $sale->id,
+        );
 
         return $sale;
     }
