@@ -139,7 +139,7 @@ abstract class ApiService {
 
   // Terms & conditions (franchise first login)
   Future<Map<String, dynamic>> getTerms();
-  Future<void> acceptTerms();
+  Future<void> acceptTerms({int? version});
 
   // Franchise account statement (credit / debit / running balance)
   Future<Map<String, dynamic>> getAccountStatement({String? from, String? to});

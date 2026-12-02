@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../services/tap_vibration_settings.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -799,7 +800,7 @@ class _LiveChatTabState extends State<_LiveChatTab> {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty || _sending || _activeConversation == null) return;
 
-    HapticFeedback.lightImpact();
+    nonAndroidTapFeedback(HapticFeedback.lightImpact);
     setState(() {
       _sending = true;
       // Optimistic add

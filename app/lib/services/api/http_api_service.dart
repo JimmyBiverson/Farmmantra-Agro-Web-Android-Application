@@ -137,55 +137,104 @@ class HttpApiService implements ApiService {
     return _handleResponse(response);
   }
 
-  Map<String, dynamic> _handleResponse(http.Response response) {
-    dynamic body;
-    try {
-      body = jsonDecode(response.body);
-    } catch (_) {
-      throw AppException(
+  Map<String, dynamic> _handleResponse(
+    http.Response response, {
+    bool signingIn = false,
+  }) {
+    final status = response.statusCode;
+    if (status >= 500) {
+      throw ServerException(
         message:
-            'The server returned an unreadable response. Please try again.',
+            'The Farmmantra server could not complete the request (HTTP $status).',
+        statusCode: status,
+      );
+    }
+    if (status == 429) {
+      throw AppException(
+        message: 'Too many requests. Wait a moment and try again.',
+        code: 'RATE_LIMITED',
+        statusCode: status,
+      );
+    }
+    if (status >= 300 && status < 400) {
+      throw ServerException(
+        message: 'The Farmmantra API redirected the request (HTTP $status).',
+        code: 'UNEXPECTED_REDIRECT',
+        statusCode: status,
+      );
+    }
+    if (status == 401) {
+      throw AuthException(
+        message: signingIn
+            ? 'The provided credentials are incorrect.'
+            : 'Session expired. Please login again.',
+        statusCode: status,
+      );
+    }
+    if (status == 204 && !signingIn) return {};
+
+    final Object? body;
+    try {
+      body = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw ServerException(
+        message: status == 403 && signingIn
+            ? 'The Farmmantra hosting service blocked sign-in (HTTP 403).'
+            : 'The Farmmantra API returned an unexpected format (HTTP $status).',
+        code: 'UNREADABLE_RESPONSE',
+        statusCode: status,
       );
     }
 
-    if (response.statusCode >= 200 && response.statusCode < 300) {
+    if (status >= 200 && status < 300) {
       if (body is Map<String, dynamic>) return body;
-      if (body is List) return {'data': body};
       return {'data': body};
     }
 
-    if (response.statusCode == 401) {
-      throw AuthException(message: 'Session expired. Please login again.');
+    final details = body is Map ? body : const {};
+    final suppliedMessage = details['message'];
+    final message =
+        suppliedMessage is String && suppliedMessage.trim().isNotEmpty
+        ? suppliedMessage
+        : null;
+
+    if (status == 403) {
+      throw AppException(
+        message: message ?? 'Access denied.',
+        code: 'FORBIDDEN',
+        statusCode: status,
+      );
     }
 
-    if (response.statusCode == 403) {
-      final message = body['message'] ?? 'Access denied.';
-      throw AppException(message: message, code: 'FORBIDDEN');
-    }
-
-    if (response.statusCode == 422) {
-      final errors = body['errors'];
-      String message = body['message'] ?? 'Validation failed.';
-      if (errors != null && errors is Map) {
-        final firstField = errors.keys.first;
-        final firstError = errors[firstField];
-        if (firstError is List && firstError.isNotEmpty) {
-          message = firstError.first;
+    if (status == 422) {
+      final errors = details['errors'];
+      String? validationMessage;
+      if (errors is Map && errors.isNotEmpty) {
+        final firstError = errors.values.first;
+        if (firstError is List &&
+            firstError.isNotEmpty &&
+            firstError.first is String) {
+          validationMessage = firstError.first as String;
         }
       }
-      throw AppException(message: message, code: 'VALIDATION_ERROR');
+      throw ValidationException(
+        message: validationMessage ?? message ?? 'Validation failed.',
+        statusCode: status,
+      );
     }
 
-    if (response.statusCode == 404) {
+    if (status == 404) {
       throw AppException(
-        message: body['message'] ?? 'Resource not found.',
+        message: message ?? 'Resource not found.',
         code: 'NOT_FOUND',
+        statusCode: status,
       );
     }
 
     throw AppException(
-      message: body['message'] ?? 'An error occurred (${response.statusCode})',
+      message: message ?? 'The Farmmantra API returned HTTP $status.',
       code: 'HTTP_ERROR',
+      statusCode: status,
     );
   }
 
@@ -232,15 +281,36 @@ class HttpApiService implements ApiService {
 
   @override
   Future<Map<String, dynamic>> login(String email, String password) async {
-    final response = await _post(
-      ApiEndpoints.login,
-      body: {'email': email, 'password': password},
-    );
-
-    final user = _normalizeUser(
-      response['user'] as Map<String, dynamic>? ?? {},
-    );
-    return {'token': response['token'], 'user': user};
+    final request =
+        http.Request(
+            'POST',
+            Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.login}'),
+          )
+          ..followRedirects = false
+          ..headers.addAll({
+            'Accept': 'application/json',
+            'Content-Type': 'application/json; charset=utf-8',
+          })
+          ..body = jsonEncode({'email': email, 'password': password});
+    final raw = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 20));
+    final response = _handleResponse(raw, signingIn: true);
+    final token = response['token'];
+    final user = response['user'];
+    if (token is! String ||
+        token.trim().isEmpty ||
+        user is! Map<String, dynamic> ||
+        user['id'] == null) {
+      throw ServerException(
+        message:
+            'The Farmmantra API returned an incomplete sign-in response (HTTP ${raw.statusCode}).',
+        code: 'INCOMPLETE_LOGIN',
+        statusCode: raw.statusCode,
+      );
+    }
+    return {'token': token, 'user': _normalizeUser(user)};
   }
 
   @override
@@ -1547,8 +1617,8 @@ class HttpApiService implements ApiService {
   }
 
   @override
-  Future<void> acceptTerms() async {
-    await _post('/terms/accept', body: {'accept': true});
+  Future<void> acceptTerms({int? version}) async {
+    await _post('/terms/accept', body: {'accept': true, 'version': ?version});
   }
 
   @override

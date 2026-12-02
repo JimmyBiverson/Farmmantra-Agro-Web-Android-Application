@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'app.dart';
@@ -13,14 +14,19 @@ import 'services/api/http_api_service.dart';
 import 'providers/site_settings_provider.dart';
 import 'services/storage/local_storage_service.dart';
 import 'services/notification_service.dart';
+import 'services/tap_vibration_settings.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final localStorage = LocalStorageService();
   await localStorage.initialize();
+  final tapVibration = TapVibrationSettings(
+    await SharedPreferences.getInstance(),
+  );
 
   final apiService = HttpApiService();
   await apiService.initialize();
@@ -31,11 +37,13 @@ void main() async {
     apiService.setToken(savedToken);
   }
 
-  try {
-    await Firebase.initializeApp();
-    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-  } catch (_) {
-    debugPrint('Firebase push is unavailable in this build.');
+  if (!kIsWeb) {
+    try {
+      await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    } catch (_) {
+      debugPrint('Firebase push is unavailable in this build.');
+    }
   }
   try {
     await NotificationService().init(apiService: apiService);
@@ -47,6 +55,7 @@ void main() async {
     MultiProvider(
       providers: [
         Provider<ApiService>.value(value: apiService),
+        ChangeNotifierProvider<TapVibrationSettings>.value(value: tapVibration),
         ChangeNotifierProvider(
           create: (_) =>
               AuthProvider(apiService: apiService, storage: localStorage),
@@ -74,7 +83,10 @@ void main() async {
           create: (_) => NotificationProvider(apiService: apiService),
         ),
       ],
-      child: const FarmmantraApp(),
+      child: AndroidTapVibration(
+        settings: tapVibration,
+        child: const FarmmantraApp(),
+      ),
     ),
   );
 }

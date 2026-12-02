@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/tap_vibration_settings.dart';
 
 import '../../core/utils/formatters.dart';
 import 'dashboard_ui.dart';
@@ -109,7 +110,7 @@ class DashboardDonut extends StatelessWidget {
                   child: InkWell(
                     borderRadius: BorderRadius.circular(40),
                     onTap: () {
-                      HapticFeedback.selectionClick();
+                      nonAndroidTapFeedback(HapticFeedback.selectionClick);
                       onTap();
                     },
                     child: Padding(
@@ -344,7 +345,7 @@ class _CompactChartState extends State<_CompactChart>
             message: chart.actionLabel,
             child: InkWell(
               onTap: () {
-                HapticFeedback.selectionClick();
+                nonAndroidTapFeedback(HapticFeedback.selectionClick);
                 chart.onTap();
               },
               customBorder: const CircleBorder(),

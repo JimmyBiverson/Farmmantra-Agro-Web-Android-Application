@@ -17,11 +17,14 @@ import '../providers/notification_provider.dart';
 import '../screens/shared/notifications/notification_screen.dart';
 
 const _notificationChannelId = 'farmmantra_workflow_alerts';
+const _inboxChannelId = 'farmmantra_unread_inbox';
 const _unreadBadgeKey = 'notification_unread_count';
 const _ownerKey = 'notification_account_id';
 const _openedKey = 'notification_app_opened_at';
 const _deliveredKey = 'notification_recent_delivery_ids';
 const _trayAlertId = 7341;
+const _inboxAlertId = 7342;
+const _cachedReminderId = 7343;
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -113,6 +116,16 @@ class NotificationService with WidgetsBindingObserver {
         showBadge: true,
       ),
     );
+    await androidPlugin?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _inboxChannelId,
+        'Unread notifications',
+        description: 'Shows the unread inbox count on the notification tray.',
+        importance: Importance.low,
+        playSound: false,
+        showBadge: true,
+      ),
+    );
     _localReady = true;
   }
 
@@ -120,7 +133,7 @@ class NotificationService with WidgetsBindingObserver {
     if (!_initialized) return;
     final preferences = await SharedPreferences.getInstance();
     if (preferences.getString(_ownerKey) != userId && _localReady) {
-      await _localNotifications.cancel(_trayAlertId);
+      await setUnreadCount(0);
       await preferences.remove(_deliveredKey);
     }
     _userId = userId;
@@ -132,6 +145,7 @@ class NotificationService with WidgetsBindingObserver {
   }
 
   Future<void> _registerForPush() async {
+    final userId = _userId;
     try {
       final allowed = await _localNotifications
           .resolvePlatformSpecificImplementation<
@@ -139,9 +153,11 @@ class NotificationService with WidgetsBindingObserver {
           >()
           ?.requestNotificationsPermission();
       final token = allowed == false ? null : await _messaging?.getToken();
-      if (token != null && _userId != null) await _registerToken(token);
+      if (token != null && _userId == userId) await _registerToken(token);
     } catch (error) {
       debugPrint('Push registration unavailable: $error');
+    } finally {
+      if (userId != null && _userId == userId) _refreshBadge();
     }
   }
 
@@ -175,8 +191,11 @@ class NotificationService with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_cancelCachedReminder());
       unawaited(_acknowledgeOpen());
       _refreshBadge();
+    } else if (state == AppLifecycleState.paused) {
+      unawaited(_scheduleCachedReminder());
     }
   }
 
@@ -259,7 +278,6 @@ class NotificationService with WidgetsBindingObserver {
     );
     final currentCount = preferences.getInt(_unreadBadgeKey) ?? 0;
     await _initializeLocalNotifications();
-    await setUnreadCount(suppliedCount ?? currentCount + (reminder ? 0 : 1));
     if (id != null &&
         !await claimAlert(
           id,
@@ -267,6 +285,11 @@ class NotificationService with WidgetsBindingObserver {
         )) {
       return;
     }
+    final count = suppliedCount ?? currentCount + (reminder ? 0 : 1);
+    _unreadCount = count < 0 ? 0 : count;
+    await preferences.setInt(_unreadBadgeKey, _unreadCount);
+    await _localNotifications.cancel(_inboxAlertId);
+    await _cancelCachedReminder();
     await _localNotifications.show(
       _trayAlertId,
       title,
@@ -315,12 +338,109 @@ class NotificationService with WidgetsBindingObserver {
   }
 
   Future<void> setUnreadCount(int count) async {
+    final previous = _unreadCount;
     _unreadCount = count < 0 ? 0 : count;
     if (!_native || !_localReady) return;
+    try {
+      await _updatePlatformBadge(previous, _unreadCount);
+    } catch (error) {
+      debugPrint(
+        'Could not update the Android notification badge: ${error.runtimeType}',
+      );
+    }
+  }
+
+  Future<void> _updatePlatformBadge(int previous, int count) async {
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setInt(_unreadBadgeKey, _unreadCount);
-    if (_unreadCount == 0) {
+    await preferences.setInt(_unreadBadgeKey, count);
+    if (count == 0) {
       await _localNotifications.cancel(_trayAlertId);
+      await _localNotifications.cancel(_inboxAlertId);
+      await _cancelCachedReminder();
+      return;
+    }
+
+    final userId = _userId;
+    if (userId == null) return;
+    final active = await _localNotifications.getActiveNotifications();
+    if (_userId != userId || _unreadCount != count) return;
+    if (previous == count &&
+        active.any(
+          (alert) => alert.id == _trayAlertId || alert.id == _inboxAlertId,
+        )) {
+      return;
+    }
+    await _localNotifications.cancel(_trayAlertId);
+    if (_userId != userId || _unreadCount != count) return;
+    await _localNotifications.show(
+      _inboxAlertId,
+      'Farmmantra notifications',
+      _unreadText(count),
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _inboxChannelId,
+          'Unread notifications',
+          importance: Importance.low,
+          priority: Priority.low,
+          playSound: false,
+          onlyAlertOnce: true,
+          number: count,
+        ),
+      ),
+      payload: jsonEncode({'user_id': userId}),
+    );
+  }
+
+  static String _unreadText(int count) => count == 1
+      ? 'You have one unread notification.'
+      : 'You have $count unread notifications.';
+
+  Future<void> _cancelCachedReminder() async {
+    if (!_native || !_localReady) return;
+    try {
+      await _localNotifications.cancel(_cachedReminderId);
+    } catch (error) {
+      debugPrint('Could not clear Farmmantra reminder: ${error.runtimeType}');
+    }
+  }
+
+  Future<void> _scheduleCachedReminder() async {
+    final userId = _userId;
+    final count = _unreadCount;
+    if (!_native ||
+        !_localReady ||
+        _deviceToken != null ||
+        userId == null ||
+        count <= 0) {
+      return;
+    }
+    try {
+      await _localNotifications.periodicallyShowWithDuration(
+        _cachedReminderId,
+        'Farmmantra reminder',
+        _unreadText(count),
+        const Duration(minutes: 10),
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _notificationChannelId,
+            'Farmmantra alerts',
+            importance: Importance.high,
+            priority: Priority.high,
+            number: count,
+          ),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: jsonEncode({'user_id': userId}),
+      );
+      if (_userId != userId ||
+          _deviceToken != null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        await _cancelCachedReminder();
+      }
+    } catch (error) {
+      debugPrint(
+        'Could not schedule Farmmantra reminder: ${error.runtimeType}',
+      );
     }
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import '../../services/tap_vibration_settings.dart';
 
 class DashboardSortStrip extends StatelessWidget {
   const DashboardSortStrip({
@@ -190,7 +191,7 @@ class _SortRailState extends State<_SortRail>
                 child: InkWell(
                   customBorder: const StadiumBorder(),
                   onTap: () {
-                    HapticFeedback.selectionClick();
+                    nonAndroidTapFeedback(HapticFeedback.selectionClick);
                     widget.onSelected(option);
                   },
                   child: Center(

@@ -7,6 +7,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../models/user.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../services/tap_vibration_settings.dart';
 import '../../../widgets/common/app_card.dart';
 import '../../../widgets/common/logout_dialog.dart';
 import '../support/chat_screen.dart';
@@ -247,6 +248,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
+    final vibration = usesAndroidTapVibration
+        ? context.watch<TapVibrationSettings?>()
+        : null;
     final content = SingleChildScrollView(
       padding: const EdgeInsets.all(AppConstants.defaultPadding),
       child: Column(
@@ -258,6 +262,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _buildContactCard(user),
           const SizedBox(height: 16),
           _buildNotificationPreferences(user),
+          if (vibration != null) ...[
+            const SizedBox(height: 16),
+            AppCard(
+              child: SwitchListTile(
+                title: const Text('Tap vibration'),
+                subtitle: const Text('Feel feedback when you tap controls.'),
+                value: vibration.enabled,
+                onChanged: vibration.setEnabled,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           _buildFranchiseCard(user),
           const SizedBox(height: 16),

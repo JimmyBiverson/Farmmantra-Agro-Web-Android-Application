@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../services/tap_vibration_settings.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_colors.dart';
@@ -42,7 +43,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
       backgroundColor: Colors.white,
       side: const BorderSide(color: AppColors.primaryGreen),
       onSelected: (_) {
-        HapticFeedback.selectionClick();
+        nonAndroidTapFeedback(HapticFeedback.selectionClick);
         setState(() => _paymentTerms = value);
       },
     );

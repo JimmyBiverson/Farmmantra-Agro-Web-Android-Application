@@ -1,0 +1,97 @@
+import 'dart:convert';
+
+import 'package:farmmantra/core/constants/api_endpoints.dart';
+import 'package:farmmantra/core/exceptions/app_exception.dart';
+import 'package:farmmantra/services/api/http_api_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+void main() {
+  test('website and dashboard URLs use the hosted API base', () {
+    for (final url in [
+      'https://app.farmmantra.ug',
+      'https://app.farmmantra.ug/dashboard/',
+      'https://app.farmmantra.ug/dashboard?from=home',
+    ]) {
+      expect(
+        ApiEndpoints.normalizeBaseUrl(url),
+        'https://app.farmmantra.ug/api/v1',
+      );
+    }
+    expect(
+      ApiEndpoints.normalizeBaseUrl('http://10.0.2.2:8000/api/v1/'),
+      'http://10.0.2.2:8000/api/v1',
+    );
+  });
+
+  test(
+    'login decodes a UTF-8 JSON response even with a wrong media type',
+    () async {
+      final api = HttpApiService(
+        client: MockClient((request) async {
+          expect(request.followRedirects, isFalse);
+          expect(request.headers['authorization'], isNull);
+          expect(jsonDecode(request.body)['password'], 'test-only');
+          return http.Response.bytes(
+            utf8.encode(
+              '\uFEFF{"token":"test-token","user":{"id":1,"name":"Aïcha"}}',
+            ),
+            200,
+            headers: {'content-type': 'text/plain; charset=iso-8859-1'},
+          );
+        }),
+      )..setToken('stale-token');
+      final result = await api.login('test@example.invalid', 'test-only');
+      expect(result['token'], 'test-token');
+      expect(result['user']['name'], 'Aïcha');
+    },
+  );
+
+  test(
+    'login retains redirect and hosting status on an HTML response',
+    () async {
+      for (final (status, code) in [
+        (302, 'UNEXPECTED_REDIRECT'),
+        (403, 'UNREADABLE_RESPONSE'),
+        (419, 'UNREADABLE_RESPONSE'),
+        (502, 'SERVER_ERROR'),
+      ]) {
+        final api = HttpApiService(
+          client: MockClient(
+            (_) async => http.Response('<html>Host page</html>', status),
+          ),
+        );
+        await expectLater(
+          api.login('test@example.invalid', 'test-only'),
+          throwsA(
+            isA<ServerException>()
+                .having((error) => error.statusCode, 'status', status)
+                .having((error) => error.code, 'code', code),
+          ),
+        );
+      }
+    },
+  );
+
+  test(
+    'login rejects a JSON success missing its session credentials',
+    () async {
+      final api = HttpApiService(
+        client: MockClient(
+          (_) async => http.Response('{"user":{"id":1}}', 200),
+        ),
+      );
+      await expectLater(
+        api.login('test@example.invalid', 'test-only'),
+        throwsA(
+          isA<ServerException>().having(
+            (error) => error.code,
+            'code',
+            'INCOMPLETE_LOGIN',
+          ),
+        ),
+      );
+    },
+  );
+}

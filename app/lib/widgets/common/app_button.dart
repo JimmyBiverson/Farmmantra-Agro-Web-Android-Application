@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/tap_vibration_settings.dart';
 import '../../core/theme/app_colors.dart';
 
 class AppButton extends StatelessWidget {
@@ -29,7 +30,7 @@ class AppButton extends StatelessWidget {
     final action = isLoading || onPressed == null
         ? null
         : () {
-            HapticFeedback.selectionClick();
+            nonAndroidTapFeedback(HapticFeedback.selectionClick);
             onPressed!();
           };
     final child = isLoading

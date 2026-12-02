@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/tap_vibration_settings.dart';
 import 'package:go_router/go_router.dart';
 
 class WorkspaceRouteObserver extends NavigatorObserver {
@@ -130,7 +131,7 @@ class WorkspaceBottomBar extends StatelessWidget {
                             selected: order[i] == currentIndex,
                             green: green,
                             onTap: () {
-                              HapticFeedback.selectionClick();
+                              nonAndroidTapFeedback(HapticFeedback.selectionClick);
                               onTap(order[i]);
                             },
                           ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/tap_vibration_settings.dart';
 
 import 'dashboard_alert.dart';
 
@@ -252,7 +253,7 @@ class DashboardPanel extends StatelessWidget {
       onTap: onTap == null
           ? null
           : () {
-              HapticFeedback.selectionClick();
+              nonAndroidTapFeedback(HapticFeedback.selectionClick);
               onTap!();
             },
       child: Padding(padding: padding, child: child),

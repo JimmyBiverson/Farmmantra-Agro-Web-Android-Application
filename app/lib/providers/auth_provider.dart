@@ -45,7 +45,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   void _enterAuthenticatedSession(User user) {
-    _introPending = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    _introPending = kIsWeb || defaultTargetPlatform == TargetPlatform.android;
     if (!_introPending) unawaited(_registerDevice(user.id));
   }
 

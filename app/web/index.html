@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -18,7 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Farmmantra Agro Chemicals workspace for orders, inventory, payments and field operations.">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -29,10 +29,22 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>farmmantra</title>
+  <title>Farmmantra</title>
   <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="intro.css">
 </head>
 <body>
+  <template id="farmmantra-intro">
+    <dialog class="intro-dialog" aria-label="Farmmantra welcome video">
+      <video playsinline preload="auto" aria-label="Farmmantra welcome video"></video>
+      <div class="intro-actions">
+        <button type="button" data-intro-play hidden>Play video</button>
+        <button type="button" data-intro-sound hidden>Turn on sound</button>
+        <button type="button" data-intro-skip autofocus>Skip intro</button>
+      </div>
+    </dialog>
+  </template>
+  <script src="intro.js"></script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

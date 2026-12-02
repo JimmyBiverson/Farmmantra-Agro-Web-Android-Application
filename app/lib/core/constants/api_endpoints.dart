@@ -9,10 +9,26 @@ class ApiEndpoints {
   //
   // To switch: change the value below, or use --dart-define=API_BASE_URL=...
   // from the command line when building.
-  static const String baseUrl = String.fromEnvironment(
+  static const String _hostedApi = 'https://app.farmmantra.ug/api/v1';
+  static const String _configuredBase = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://app.farmmantra.ug/api/v1',
+    defaultValue: _hostedApi,
   );
+  static final String baseUrl = normalizeBaseUrl(_configuredBase);
+
+  static String normalizeBaseUrl(String configured) {
+    final base = configured.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (base.isEmpty) return _hostedApi;
+
+    final uri = Uri.tryParse(base);
+    if (uri != null &&
+        uri.host == 'app.farmmantra.ug' &&
+        uri.scheme == 'https' &&
+        const ['', '/dashboard', '/dashboard/'].contains(uri.path)) {
+      return _hostedApi;
+    }
+    return base;
+  }
 
   // Auth
   static const String login = '/login';

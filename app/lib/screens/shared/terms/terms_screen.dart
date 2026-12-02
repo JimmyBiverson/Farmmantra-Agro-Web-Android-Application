@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/exceptions/app_exception.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/api/api_service.dart';
 import '../../../widgets/common/app_button.dart';
@@ -22,6 +23,7 @@ class TermsScreen extends StatefulWidget {
 class _TermsScreenState extends State<TermsScreen> {
   String? _text;
   String? _error;
+  int? _version;
   bool _accepted = false;
   bool _isSubmitting = false;
 
@@ -36,28 +38,32 @@ class _TermsScreenState extends State<TermsScreen> {
     try {
       final data = await context.read<ApiService>().getTerms();
       if (!mounted) return;
-      setState(() => _text = data['text']?.toString() ?? '');
+      setState(() {
+        _text = data['text']?.toString() ?? '';
+        _version = int.tryParse(data['version']?.toString() ?? '');
+        _accepted = false;
+      });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => _error = errorMessageOf(e, 'Unable to load the terms.'));
     }
   }
 
   Future<void> _accept() async {
     setState(() => _isSubmitting = true);
     try {
-      await context.read<ApiService>().acceptTerms();
+      await context.read<ApiService>().acceptTerms(version: _version);
       if (!mounted) return;
       context.read<AuthProvider>().markTermsAccepted();
-      GoRouter.of(context).go('/franchise/dashboard');
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          content: Text(errorMessageOf(e, 'Unable to save your acceptance.')),
           backgroundColor: AppColors.error,
         ),
       );
+      if (e is ValidationException) await _load();
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

@@ -1305,7 +1305,7 @@ class MockApiService implements ApiService {
   }
 
   @override
-  Future<void> acceptTerms() async {
+  Future<void> acceptTerms({int? version}) async {
     await _simulateDelay();
   }
 
