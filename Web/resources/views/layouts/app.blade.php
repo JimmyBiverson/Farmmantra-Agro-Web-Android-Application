@@ -388,7 +388,7 @@
 
         {{-- Page Content --}}
         <main class="p-3 sm:p-4 lg:p-6 page-enter">
-            @if(config('app.demo_data'))<div style="font-size:10px;letter-spacing:.5px;color:var(--text-muted);margin-bottom:18px"><i class="fas fa-flask"></i> LOCAL DEMO WORKSPACE · Sample records for testing</div>@endif
+            @if(app()->environment('local', 'testing') && config('app.demo_data', false))<div style="font-size:10px;letter-spacing:.5px;color:var(--text-muted);margin-bottom:18px"><i class="fas fa-flask"></i> LOCAL DEMO WORKSPACE · Sample records for testing</div>@endif
             @if(session('success'))
                 <div class="mb-5 rounded-2xl p-4 flex items-center gap-3" style="background:var(--bg-card); border:1px solid rgba(16,185,129,0.2); box-shadow:var(--shadow)">
                     <div class="h-9 w-9 rounded-xl gradient-green flex items-center justify-center flex-shrink-0">

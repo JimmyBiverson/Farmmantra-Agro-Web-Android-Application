@@ -35,6 +35,7 @@ use App\Models\WarehouseInventory;
 use App\Services\ActivityLogger;
 use App\Services\BusinessResetService;
 use App\Services\LedgerService;
+use App\Services\NotificationService;
 use App\Services\OrderService;
 use App\Services\PaymentService;
 use App\Services\SaleService;
@@ -1093,6 +1094,7 @@ class WebController extends Controller
             'reserved_quantity' => 0,
             'reorder_level' => $request->input('reorder_level') ?? 0,
         ]);
+        $this->notifyFranchiseProductChange($product, "{$product->name} was added to the product catalogue.");
 
         return redirect()->route('web.admin.products')->with('success', 'Product created successfully!');
     }
@@ -1104,6 +1106,9 @@ class WebController extends Controller
         $product = Product::findOrFail($request->id);
         $product->update(['is_active' => false]);
         ActivityLogger::log('product.deactivated', "Product {$product->name} deactivated: ".$request->input('action_reason'), $product);
+        if ($product->wasChanged('is_active')) {
+            $this->notifyFranchiseProductChange($product, "{$product->name} is no longer available to order.");
+        }
 
         return redirect()->route('web.admin.products')->with('success', "Product {$product->name} deactivated. It no longer appears in catalogues; its history is kept.");
     }
@@ -1175,6 +1180,9 @@ class WebController extends Controller
         }
 
         $product->update($data);
+        $catalogueChanged = $product->wasChanged('is_active') || ($product->is_active && $product->wasChanged([
+            'name', 'sku', 'category_id', 'unit_of_measure', 'packaging_details', 'selling_price', 'farmer_price', 'standard_price', 'final_price',
+        ]));
 
         if ($request->filled('delete_images')) {
             $imagesToDelete = ProductImage::where('product_id', $product->id)
@@ -1213,7 +1221,24 @@ class WebController extends Controller
             );
         }
 
+        if ($catalogueChanged) {
+            $message = $product->is_active
+                ? "The listing or pricing for {$product->name} has changed. Open Products for the latest details."
+                : "{$product->name} is no longer available to order.";
+            $this->notifyFranchiseProductChange($product, $message);
+        }
+
         return redirect()->route('web.admin.products')->with('success', 'Product updated successfully!');
+    }
+
+    private function notifyFranchiseProductChange(Product $product, string $message): void
+    {
+        NotificationService::sendToFranchisePartners(
+            'Product catalogue updated',
+            $message,
+            referenceType: Product::class,
+            referenceId: $product->id,
+        );
     }
 
     // ── Admin CRUD: Users ──────────────────────────────────
@@ -1641,6 +1666,16 @@ class WebController extends Controller
         }
         $franchise->update($data);
 
+        if ($franchise->wasChanged('credit_limit')) {
+            NotificationService::sendToFranchisePartners(
+                'Franchise credit limit updated',
+                'Your credit limit has changed. Review your account before placing another credit order.',
+                referenceType: Franchise::class,
+                referenceId: $franchise->id,
+                franchiseId: $franchise->id,
+            );
+        }
+
         return redirect()->route('web.admin.franchises')->with('success', 'Franchise updated successfully!');
     }
 
@@ -1677,12 +1712,13 @@ class WebController extends Controller
             'max_qty' => 'nullable|integer|min:1|gte:min_qty',
             'slab_price' => 'required|numeric|min:0',
         ]);
-        PriceSlab::create([
+        $slab = PriceSlab::create([
             'product_id' => $request->product_id,
             'min_quantity' => $request->min_qty,
             'max_quantity' => $request->max_qty,
             'slab_price' => $request->slab_price,
         ]);
+        $this->notifyFranchiseWholesalePricingChange($slab->product);
 
         return back()->with('success', 'Price slab added!');
     }
@@ -1690,7 +1726,10 @@ class WebController extends Controller
     public function adminDeletePriceSlab(Request $request)
     {
         $request->validate(['id' => 'required|exists:price_slabs,id']);
-        PriceSlab::destroy($request->id);
+        $slab = PriceSlab::findOrFail($request->id);
+        $product = $slab->product;
+        $slab->delete();
+        $this->notifyFranchiseWholesalePricingChange($product);
 
         return back()->with('success', 'Price slab removed.');
     }
@@ -1705,14 +1744,28 @@ class WebController extends Controller
             'slab_price' => 'required|numeric|min:0',
         ]);
         $slab = PriceSlab::findOrFail($request->id);
+        $previousProduct = $slab->product;
         $slab->update([
             'product_id' => $request->product_id,
             'min_quantity' => $request->min_qty,
             'max_quantity' => $request->max_qty,
             'slab_price' => $request->slab_price,
         ]);
+        if ($slab->wasChanged('product_id')) {
+            $this->notifyFranchiseWholesalePricingChange($previousProduct);
+            $this->notifyFranchiseWholesalePricingChange($slab->product()->first());
+        } elseif ($slab->wasChanged(['min_quantity', 'max_quantity', 'slab_price'])) {
+            $this->notifyFranchiseWholesalePricingChange($previousProduct);
+        }
 
         return back()->with('success', 'Price slab updated!');
+    }
+
+    private function notifyFranchiseWholesalePricingChange(?Product $product): void
+    {
+        if ($product?->is_active) {
+            $this->notifyFranchiseProductChange($product, "Quantity pricing for {$product->name} has changed. Open Products for the latest prices.");
+        }
     }
 
     // ── Admin: Sales Targets CRUD ──────────────────────────────

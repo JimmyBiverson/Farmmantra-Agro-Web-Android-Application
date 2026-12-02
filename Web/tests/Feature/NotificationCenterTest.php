@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Category;
+use App\Models\Franchise;
+use App\Models\Product;
 use App\Models\Role;
 use App\Models\User;
 use App\Notifications\DeliverUserNotification;
@@ -156,5 +159,72 @@ class NotificationCenterTest extends TestCase
         $this->actingAs($admin, 'web')->getJson('/notifications/feed')->assertOk()
             ->assertJsonPath('unread_count', 1)
             ->assertJsonPath('notifications.0.title', 'Support ticket — '.$ticket);
+    }
+
+    public function test_web_admin_business_changes_reach_the_correct_mobile_inboxes(): void
+    {
+        $adminRole = Role::create(['name' => 'System Administrator', 'guard_name' => 'web']);
+        $partnerRole = Role::create(['name' => 'Franchise Partner', 'guard_name' => 'web']);
+        $admin = User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+        $first = Franchise::create(['name' => 'First outlet', 'code' => 'ALERT-1', 'credit_limit' => 100000, 'is_active' => true]);
+        $second = Franchise::create(['name' => 'Second outlet', 'code' => 'ALERT-2', 'is_active' => true]);
+        $inactive = Franchise::create(['name' => 'Disabled outlet', 'code' => 'ALERT-3', 'is_active' => false]);
+        $partners = [];
+        foreach ([$first, $second, $inactive] as $franchise) {
+            $partners[] = User::factory()->create([
+                'role_id' => $partnerRole->id,
+                'franchise_id' => $franchise->id,
+                'is_active' => true,
+                'terms_version' => 1,
+                'terms_accepted_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($admin, 'web');
+        $franchiseData = [
+            'id' => $first->id, 'name' => $first->name, 'code' => $first->code, 'credit_limit' => 150000,
+        ];
+        $this->post(route('web.admin.franchises.update'), $franchiseData)->assertRedirectToRoute('web.admin.franchises');
+        $this->post(route('web.admin.franchises.update'), $franchiseData)->assertRedirectToRoute('web.admin.franchises');
+        $this->assertEquals(150000, $first->fresh()->credit_limit);
+        $this->assertSame(1, $partners[0]->unreadNotifications()->count());
+        $this->assertFalse($partners[1]->notifications()->exists());
+
+        $category = Category::create(['name' => 'Crop inputs', 'slug' => 'crop-inputs']);
+        $productData = [
+            'name' => 'Test product', 'sku' => 'ALERT-001', 'category_id' => $category->id,
+            'unit_of_measure' => 'unit', 'standard_price' => 50000, 'selling_price' => 55000,
+        ];
+        $this->post(route('web.admin.products.store'), $productData)->assertRedirectToRoute('web.admin.products');
+        $product = Product::where('sku', $productData['sku'])->sole();
+        $priceUpdate = array_replace($productData, ['id' => $product->id, 'standard_price' => 51000]);
+        $this->post(route('web.admin.products.update'), $priceUpdate)->assertRedirectToRoute('web.admin.products');
+        $this->post(route('web.admin.products.update'), $priceUpdate)->assertRedirectToRoute('web.admin.products');
+        $this->assertEquals(51000, $product->fresh()->standard_price);
+        $this->from(route('web.admin.products'))->post(route('web.admin.priceSlabs.store'), [
+            'product_id' => $product->id, 'min_qty' => 10, 'slab_price' => 49000,
+        ])->assertRedirectToRoute('web.admin.products');
+
+        $this->from(route('web.admin.terms'))->post(route('web.admin.terms.update'), [
+            'terms' => 'Updated terms for franchise partners to review.',
+            'require_reacceptance' => true,
+            'dispatch_target_days' => 15,
+        ])->assertRedirectToRoute('web.admin.terms');
+
+        $this->actingAs($partners[0], 'sanctum')->getJson('/api/v1/notifications')
+            ->assertOk()->assertJsonCount(5)
+            ->assertJsonFragment(['title' => 'Franchise credit limit updated', 'reference_id' => $first->id])
+            ->assertJsonFragment(['message' => 'The listing or pricing for Test product has changed. Open Products for the latest details.'])
+            ->assertJsonFragment(['message' => 'Quantity pricing for Test product has changed. Open Products for the latest prices.'])
+            ->assertJsonFragment(['title' => 'Farmmantra terms updated']);
+        $this->actingAs($partners[1], 'web')->get('/notifications')->assertRedirectToRoute('web.terms.show');
+        $this->post(route('web.terms.accept'), ['accept' => true, 'version' => 2])->assertRedirectToRoute('web.dashboard');
+        $this->getJson('/notifications/feed')
+            ->assertOk()->assertJsonPath('unread_count', 4)
+            ->assertJsonFragment(['title' => 'Farmmantra terms updated'])
+            ->assertJsonMissing(['title' => 'Franchise credit limit updated']);
+        $this->assertTrue($partners[0]->fresh()->needsToAcceptTerms());
+        $this->assertFalse($partners[2]->notifications()->exists());
+        $this->assertFalse($admin->notifications()->exists());
     }
 }

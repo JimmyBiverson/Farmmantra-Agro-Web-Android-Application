@@ -1,3 +1,4 @@
+@if(app()->environment('local', 'testing') && config('app.demo_data', false))
 <div class="card-full mb-6" style="border:1px solid rgba(239,68,68,.35); background:linear-gradient(135deg,rgba(127,29,29,.16),rgba(30,41,59,.18))">
     <div class="card-body flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div class="flex items-start gap-3">
@@ -21,3 +22,4 @@
         </form>
     </div>
 </div>
+@endif

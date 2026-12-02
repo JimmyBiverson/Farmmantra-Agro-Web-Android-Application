@@ -11,6 +11,7 @@ use App\Models\Region;
 use App\Models\Setting;
 use App\Models\SmsMessage;
 use App\Services\ActivityLogger;
+use App\Services\NotificationService;
 use App\Services\SmsService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -272,9 +273,11 @@ class AdminExtrasController extends Controller
             'allow_sale_discount' => 'nullable|boolean',
         ]);
 
+        $termsChanged = Setting::get('terms_and_conditions', '') !== $request->terms;
+        $requireReacceptance = $request->boolean('require_reacceptance');
         Setting::set('terms_and_conditions', $request->terms, 'terms');
         $version = (int) Setting::get('terms_version', 1);
-        if ($request->boolean('require_reacceptance')) {
+        if ($requireReacceptance) {
             $version++;
             Setting::set('terms_version', (string) $version, 'terms');
         }
@@ -283,7 +286,16 @@ class AdminExtrasController extends Controller
 
         ActivityLogger::log('settings.terms_updated', "Terms & operations settings updated (terms v{$version})", null, $request->user()->id);
 
-        return back()->with('success', $request->boolean('require_reacceptance')
+        if ($termsChanged || $requireReacceptance) {
+            NotificationService::sendToFranchisePartners(
+                'Farmmantra terms updated',
+                $requireReacceptance
+                    ? "Review and accept version {$version} of the terms and conditions when you next sign in."
+                    : 'The Farmmantra terms and conditions have been updated.',
+            );
+        }
+
+        return back()->with('success', $requireReacceptance
             ? "Saved. All franchise partners must accept version {$version} at their next login."
             : 'Saved.');
     }

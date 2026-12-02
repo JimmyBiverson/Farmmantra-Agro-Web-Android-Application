@@ -37,6 +37,18 @@ class AuthenticateWeb
             return redirect()->route('login')->withErrors(['email' => 'Your account has been deactivated.']);
         }
 
+        if ($user->franchise_id && ! $user->franchise?->is_active) {
+            auth()->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            $message = 'Your franchise account has been deactivated.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 403)
+                : redirect()->route('login')->withErrors(['email' => $message]);
+        }
+
         $routeName = $request->route()->getName() ?? '';
         $userRole = $user->role?->name ?? '';
 

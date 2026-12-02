@@ -16,6 +16,22 @@ class BusinessResetTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_production_pages_hide_the_demo_banner_and_reset_controls(): void
+    {
+        config(['app.demo_data' => true]);
+        $role = Role::create(['name' => 'System Administrator', 'guard_name' => 'web']);
+        $admin = User::factory()->create(['role_id' => $role->id, 'is_active' => true]);
+
+        $this->actingAs($admin)->get(route('web.admin.orders'))->assertOk()
+            ->assertSee('Fresh business start')->assertSee('LOCAL DEMO WORKSPACE');
+
+        $this->app->instance('env', 'production');
+        $this->get(route('web.admin.orders'))->assertOk()
+            ->assertDontSee('Fresh business start')->assertDontSee('LOCAL DEMO WORKSPACE');
+        $this->get(route('web.admin.payments'))->assertOk()
+            ->assertDontSee('Fresh business start');
+    }
+
     public function test_admin_can_clear_period_data_without_removing_master_data(): void
     {
         config(['app.demo_data' => true]);

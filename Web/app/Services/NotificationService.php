@@ -85,6 +85,23 @@ class NotificationService
         );
     }
 
+    public static function sendToFranchisePartners(
+        string $title,
+        string $message,
+        ?string $referenceType = null,
+        ?int $referenceId = null,
+        ?int $franchiseId = null,
+    ): void {
+        $recipients = User::canReceiveNotifications()
+            ->whereNotNull('franchise_id')
+            ->whereHas('role', fn ($role) => $role->where('name', 'Franchise Partner'))
+            ->when($franchiseId !== null, fn ($users) => $users->where('franchise_id', $franchiseId))
+            ->pluck('id')
+            ->all();
+
+        self::send($recipients, $title, $message, 'system', $referenceType, $referenceId);
+    }
+
     /**
      * Respect the user's opt-in preferences when they have been configured.
      */
