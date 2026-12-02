@@ -312,6 +312,46 @@ class WorkflowFixesTest extends TestCase
         $this->assertStringContainsString('product-asset/products/'.$this->product->sku.'.png', $found['image_url']);
     }
 
+    public function test_admin_can_save_a_franchise_with_a_blank_credit_limit(): void
+    {
+        $this->actingAs($this->adminUser);
+        $values = [
+            'name' => 'Cash Franchise',
+            'code' => 'FRN-CASH-TEST',
+            'outlet_type' => 'appointed',
+        ];
+
+        $this->post(route('web.admin.franchises.store'), $values + ['credit_limit' => ''])
+            ->assertRedirectToRoute('web.admin.franchises');
+        $created = Franchise::where('code', $values['code'])->sole();
+        $this->assertEquals(0, $created->credit_limit);
+
+        $created->update(['credit_limit' => 100000]);
+        $this->post(route('web.admin.franchises.update'), $values + ['id' => $created->id])
+            ->assertRedirectToRoute('web.admin.franchises');
+        $this->assertEquals(100000, $created->fresh()->credit_limit);
+
+        $this->post(route('web.admin.franchises.update'), $values + ['id' => $created->id, 'credit_limit' => ''])
+            ->assertRedirectToRoute('web.admin.franchises');
+        $this->assertEquals(0, $created->fresh()->credit_limit);
+    }
+
+    public function test_admin_content_forms_accept_a_blank_sort_order(): void
+    {
+        $this->actingAs($this->adminUser);
+        $records = [
+            'categories' => ['name' => 'Herbicide Range'],
+            'faqs' => ['question' => 'How do I contact support?', 'answer' => 'Open the Support menu.'],
+            'slides' => ['title' => 'New season'],
+        ];
+
+        foreach ($records as $table => $fields) {
+            $this->post(route("web.admin.{$table}.store"), $fields + ['sort_order' => ''])
+                ->assertRedirectToRoute("web.admin.{$table}");
+            $this->assertDatabaseHas($table, $fields + ['sort_order' => 0]);
+        }
+    }
+
     public function test_admin_user_creation_requires_matching_password_confirmation(): void
     {
         $this->actingAs($this->adminUser);

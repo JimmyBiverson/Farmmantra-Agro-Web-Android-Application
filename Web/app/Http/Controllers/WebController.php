@@ -1280,7 +1280,8 @@ class WebController extends Controller
             'description' => 'nullable|string',
             'sort_order' => 'nullable|integer|min:0',
         ]);
-        $data = $request->only('name', 'description', 'sort_order');
+        $data = $request->only('name', 'description');
+        $data['sort_order'] = $request->integer('sort_order');
         $data['slug'] = $request->slug ?: Str::slug($request->name);
         $data['is_active'] = true;
         Category::create($data);
@@ -1308,7 +1309,8 @@ class WebController extends Controller
             'sort_order' => 'nullable|integer|min:0',
         ]);
         $category = Category::findOrFail($request->id);
-        $data = $request->only('name', 'description', 'sort_order');
+        $data = $request->only('name', 'description');
+        $data['sort_order'] = $request->integer('sort_order', (int) $category->sort_order);
         $data['slug'] = Str::slug($request->name);
         $category->update($data);
 
@@ -1408,7 +1410,8 @@ class WebController extends Controller
             'answer' => 'required|string',
             'sort_order' => 'nullable|integer|min:0',
         ]);
-        $data = $request->only('question', 'answer', 'sort_order');
+        $data = $request->only('question', 'answer');
+        $data['sort_order'] = $request->integer('sort_order');
         $data['is_active'] = true;
         Faq::create($data);
 
@@ -1433,7 +1436,8 @@ class WebController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
         $faq = Faq::findOrFail($request->id);
-        $data = $request->only('question', 'answer', 'sort_order');
+        $data = $request->only('question', 'answer');
+        $data['sort_order'] = $request->integer('sort_order', (int) $faq->sort_order);
         $data['is_active'] = $request->has('is_active') ? (bool) $request->is_active : $faq->is_active;
         $faq->update($data);
 
@@ -1450,7 +1454,8 @@ class WebController extends Controller
             'button_url' => 'nullable|url',
             'sort_order' => 'nullable|integer|min:0',
         ]);
-        $data = $request->only('title', 'subtitle', 'button_text', 'button_url', 'sort_order');
+        $data = $request->only('title', 'subtitle', 'button_text', 'button_url');
+        $data['sort_order'] = $request->integer('sort_order');
         $data['is_active'] = true;
         if ($request->hasFile('image')) {
             $data['image'] = $request->file('image')->store('slides', 'public');
@@ -1480,7 +1485,8 @@ class WebController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
         $slide = Slide::findOrFail($request->id);
-        $data = $request->only('title', 'subtitle', 'button_text', 'button_url', 'sort_order');
+        $data = $request->only('title', 'subtitle', 'button_text', 'button_url');
+        $data['sort_order'] = $request->integer('sort_order', (int) $slide->sort_order);
         $data['is_active'] = $request->has('is_active') ? (bool) $request->is_active : $slide->is_active;
         if ($request->hasFile('image')) {
             if ($slide->image) {
@@ -1592,6 +1598,7 @@ class WebController extends Controller
         }
         $data['is_active'] = true;
         $data['account_balance'] = 0;
+        $data['credit_limit'] ??= 0;
         Franchise::create($data);
 
         return redirect()->route('web.admin.franchises')->with('success', 'Franchise created successfully!');
@@ -1626,6 +1633,9 @@ class WebController extends Controller
         ]);
         $franchise = Franchise::findOrFail($request->id);
         $data = $request->only('name', 'code', 'contact_person', 'phone', 'email', 'region', 'region_id', 'district_id', 'address', 'outlet_type', 'credit_limit');
+        if (array_key_exists('credit_limit', $data)) {
+            $data['credit_limit'] ??= 0;
+        }
         if (! empty($data['region_id'])) {
             $data['region'] = Region::whereKey($data['region_id'])->value('name');
         }
