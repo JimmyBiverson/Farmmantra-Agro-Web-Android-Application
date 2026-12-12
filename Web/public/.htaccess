@@ -5,6 +5,11 @@
 
     RewriteEngine On
 
+    # The versioned mobile API returns JSON and cannot display LiteSpeed CAPTCHA.
+    <IfModule LiteSpeed>
+        RewriteRule ^api/v1(?:/|$) - [E=verifycaptcha:off]
+    </IfModule>
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
