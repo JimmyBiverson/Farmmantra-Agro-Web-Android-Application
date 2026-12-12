@@ -4,11 +4,13 @@ import '../../../widgets/common/brand_identity.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/enums/user_role.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../models/user.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/tap_vibration_settings.dart';
 import '../../../widgets/common/app_card.dart';
+import '../../../widgets/common/franchise_photo_source.dart';
 import '../../../widgets/common/logout_dialog.dart';
 import '../support/chat_screen.dart';
 
@@ -35,30 +37,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _pickAndUploadAvatar() async {
     final auth = context.read<AuthProvider>();
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 512,
-      maxHeight: 512,
-      imageQuality: 85,
-    );
-    if (file == null || !mounted) return;
+    try {
+      final picking = auth.userRole == UserRole.franchisePartner
+          ? pickFranchisePhoto(context, maximumDimension: 512)
+          : ImagePicker().pickImage(
+              source: ImageSource.gallery,
+              maxWidth: 512,
+              maxHeight: 512,
+              imageQuality: 85,
+            );
+      final file = await picking;
+      if (file == null || !mounted) return;
 
-    setState(() => _isUploadingAvatar = true);
-    final bytes = await file.readAsBytes();
-    final success = await auth.uploadAvatar(bytes, file.name);
-    if (!mounted) return;
-    setState(() => _isUploadingAvatar = false);
+      setState(() => _isUploadingAvatar = true);
+      final bytes = await file.readAsBytes();
+      final success = await auth.uploadAvatar(bytes, file.name);
+      if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          success ? 'Profile photo updated' : auth.error ?? 'Upload failed',
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            success ? 'Profile photo updated' : auth.error ?? 'Upload failed',
+          ),
+          backgroundColor: success ? AppColors.primaryGreen : AppColors.error,
+          behavior: SnackBarBehavior.floating,
         ),
-        backgroundColor: success ? AppColors.primaryGreen : AppColors.error,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not prepare the profile photo.')),
+      );
+    } finally {
+      if (mounted && _isUploadingAvatar) {
+        setState(() => _isUploadingAvatar = false);
+      }
+    }
   }
 
   void _showEditInfoDialog(User user) {

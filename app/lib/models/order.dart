@@ -435,6 +435,8 @@ class OrderItem {
   final String id;
   final String productId;
   final String productName;
+  final String? productSku;
+  final String? packSize;
   final String categoryName;
   final String? imageUrl;
   final String? batchNumber;
@@ -452,6 +454,8 @@ class OrderItem {
     required this.id,
     required this.productId,
     required this.productName,
+    this.productSku,
+    this.packSize,
     required this.categoryName,
     this.imageUrl,
     this.batchNumber,
@@ -467,21 +471,39 @@ class OrderItem {
   });
 
   factory OrderItem.fromJson(Map<String, dynamic> json) {
-    final product = json['product'];
+    final product = json['product'] is Map ? json['product'] as Map : const {};
+    final snapshot = json['catalogue_snapshot'] is Map
+        ? json['catalogue_snapshot'] as Map
+        : const {};
+    final lot = json['dispatch_lot'] is Map
+        ? json['dispatch_lot'] as Map
+        : const {};
     return OrderItem(
       id: json['id']?.toString() ?? '',
       productId: json['product_id']?.toString() ?? '',
-      productName: product is Map
-          ? (product['name'] ?? '')
-          : (json['product_name'] ?? ''),
-      categoryName: product is Map && product['category'] is Map
+      productName:
+          (snapshot['trade_name'] ??
+                  product['trade_name'] ??
+                  product['name'] ??
+                  json['product_name'] ??
+                  '')
+              .toString(),
+      productSku: (snapshot['sku'] ?? product['sku'] ?? json['product_sku'])
+          ?.toString(),
+      packSize:
+          (snapshot['pack_size'] ??
+                  product['pack_size'] ??
+                  product['packaging_details'] ??
+                  product['unit_of_measure'] ??
+                  json['pack_size'])
+              ?.toString(),
+      categoryName: product['category'] is Map
           ? (product['category']['name'] ?? '')
           : (json['category_name'] ?? ''),
-      imageUrl: product is Map
-          ? (product['image_url'] ?? product['image'] ?? json['image_url'])
-          : json['image_url'],
-      batchNumber: product is Map ? product['batch_number']?.toString() : null,
-      expiresAt: product is Map ? product['expires_at']?.toString() : null,
+      imageUrl: (product['image_url'] ?? product['image'] ?? json['image_url'])
+          ?.toString(),
+      batchNumber: (lot['batch'] ?? product['batch_number'])?.toString(),
+      expiresAt: (lot['expiry'] ?? product['expires_at'])?.toString(),
       quantity: Order._toInt(json['quantity']),
       unitPrice: Order._toDouble(json['unit_price']),
       baseUnitPrice: Order._toDouble(
@@ -498,6 +520,11 @@ class OrderItem {
   }
 
   int get effectiveQuantity => adjustedQuantity ?? quantity;
+
+  String get packLabel => [
+    productSku,
+    packSize,
+  ].whereType<String>().where((value) => value.trim().isNotEmpty).join(' · ');
 }
 
 /// One line of the stock receipt created when the warehouse approves an

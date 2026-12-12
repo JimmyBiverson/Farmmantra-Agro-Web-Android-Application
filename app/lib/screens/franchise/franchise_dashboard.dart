@@ -35,6 +35,7 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
   String? _error;
   Timer? _timer;
   Future<void>? _refresh;
+  final _productSearch = TextEditingController();
 
   @override
   void initState() {
@@ -52,6 +53,7 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
   @override
   void dispose() {
     _timer?.cancel();
+    _productSearch.dispose();
     _api.dispose();
     super.dispose();
   }
@@ -131,6 +133,31 @@ class _FranchiseDashboardState extends State<FranchiseDashboard> {
           },
           name: user?.name,
           subtitle: user?.franchiseName,
+        ),
+        TextField(
+          controller: _productSearch,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (value) => openWorkspace(
+            context,
+            CreateOrderScreen(initialSearch: value.trim()),
+          ),
+          decoration: InputDecoration(
+            labelText: 'Search by trade name or SKU',
+            suffixIcon: IconButton(
+              icon: const Icon(Icons.search),
+              tooltip: 'Search products',
+              onPressed: () => openWorkspace(
+                context,
+                CreateOrderScreen(initialSearch: _productSearch.text.trim()),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: () => openWorkspace(context, const CreateOrderScreen()),
+          icon: const Icon(Icons.add),
+          label: const Text('Add new order'),
         ),
         if (_summary == null && _error == null)
           const LinearProgressIndicator(semanticsLabel: 'Loading dashboard'),

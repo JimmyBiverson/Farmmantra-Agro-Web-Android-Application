@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -163,23 +164,21 @@ class HttpApiService implements ApiService {
         statusCode: status,
       );
     }
-    if (status == 401) {
-      throw AuthException(
-        message: signingIn
-            ? 'The provided credentials are incorrect.'
-            : 'Session expired. Please login again.',
-        statusCode: status,
-      );
-    }
     if (status == 204 && !signingIn) return {};
 
     final Object? body;
     try {
       body = jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
+      final contentType = response.headers['content-type']?.toLowerCase();
+      final isWebPage =
+          contentType?.contains('text/html') == true ||
+          contentType?.contains('application/xhtml+xml') == true;
       throw ServerException(
         message: status == 403 && signingIn
-            ? 'The Farmmantra hosting service blocked sign-in (HTTP 403).'
+            ? 'Farmmantra sign-in received an access block (HTTP 403).'
+            : isWebPage
+            ? 'Farmmantra received a web page from the API (HTTP $status).'
             : 'The Farmmantra API returned an unexpected format (HTTP $status).',
         code: 'UNREADABLE_RESPONSE',
         statusCode: status,
@@ -192,6 +191,22 @@ class HttpApiService implements ApiService {
     }
 
     final details = body is Map ? body : const {};
+    if (status == 401) {
+      if (body is! Map) {
+        throw const ServerException(
+          message:
+              'Farmmantra received an invalid authorization response (HTTP 401).',
+          code: 'UNREADABLE_RESPONSE',
+          statusCode: 401,
+        );
+      }
+      throw AuthException(
+        message: signingIn
+            ? 'The provided credentials are incorrect.'
+            : 'Session expired. Please login again.',
+        statusCode: status,
+      );
+    }
     final suppliedMessage = details['message'];
     final message =
         suppliedMessage is String && suppliedMessage.trim().isNotEmpty
@@ -279,6 +294,42 @@ class HttpApiService implements ApiService {
   // AUTH
   // ══════════════════════════════════════════════════════════════
 
+  Future<T> _authenticationRequest<T>(Future<T> Function() send) async {
+    try {
+      return await send();
+    } on TimeoutException {
+      throw const NetworkException(
+        message: 'Farmmantra did not respond in time. Try again in a moment.',
+        code: 'REQUEST_TIMEOUT',
+      );
+    } on http.ClientException catch (error) {
+      final message = error.message.toLowerCase();
+      if (message.contains('failed host lookup') ||
+          message.contains('could not resolve') ||
+          message.contains('name or service not known')) {
+        throw const NetworkException(
+          message: 'Your network could not look up the Farmmantra server.',
+          code: 'HOST_LOOKUP_FAILED',
+        );
+      }
+      if (message.contains('certificate') || message.contains('handshake')) {
+        throw const NetworkException(
+          message:
+              'The secure connection to Farmmantra could not be established.',
+          code: 'SECURE_CONNECTION_FAILED',
+        );
+      }
+      throw const NetworkException(
+        message:
+            'The app could not reach Farmmantra. Check your connection and try again.',
+        code: 'CONNECTION_FAILED',
+      );
+    }
+  }
+
+  bool _hasUserIdentifier(Object? id) =>
+      id is int && id > 0 || id is String && id.trim().isNotEmpty;
+
   @override
   Future<Map<String, dynamic>> login(String email, String password) async {
     final request =
@@ -292,17 +343,19 @@ class HttpApiService implements ApiService {
             'Content-Type': 'application/json; charset=utf-8',
           })
           ..body = jsonEncode({'email': email, 'password': password});
-    final raw = await _client
-        .send(request)
-        .then(http.Response.fromStream)
-        .timeout(const Duration(seconds: 20));
+    final raw = await _authenticationRequest(
+      () => _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 20)),
+    );
     final response = _handleResponse(raw, signingIn: true);
     final token = response['token'];
     final user = response['user'];
     if (token is! String ||
         token.trim().isEmpty ||
         user is! Map<String, dynamic> ||
-        user['id'] == null) {
+        !_hasUserIdentifier(user['id'])) {
       throw ServerException(
         message:
             'The Farmmantra API returned an incomplete sign-in response (HTTP ${raw.statusCode}).',
@@ -348,11 +401,15 @@ class HttpApiService implements ApiService {
 
   @override
   Future<User> getProfile() async {
-    final response = await _get(ApiEndpoints.me);
-    final user = _normalizeUser(
-      response['user'] as Map<String, dynamic>? ?? {},
-    );
-    return User.fromJson(user);
+    final response = await _authenticationRequest(() => _get(ApiEndpoints.me));
+    final user = response['user'];
+    if (user is! Map<String, dynamic> || !_hasUserIdentifier(user['id'])) {
+      throw const ServerException(
+        message: 'Farmmantra returned an incomplete account response.',
+        code: 'INCOMPLETE_PROFILE',
+      );
+    }
+    return User.fromJson(_normalizeUser(user));
   }
 
   @override
@@ -501,8 +558,20 @@ class HttpApiService implements ApiService {
       ApiEndpoints.products,
       queryParams: params.isNotEmpty ? params : null,
     );
-    final list = _extractList(response);
-    return list.map((p) => _normalizeProduct(p)).toList();
+    final products = _extractList(
+      response,
+    ).map<Product>((p) => _normalizeProduct(p)).toList();
+    final lastPage = Formatters.toInt(response['last_page']);
+    for (var page = 2; page <= lastPage; page++) {
+      final next = await _get(
+        ApiEndpoints.products,
+        queryParams: {...params, 'page': page.toString()},
+      );
+      products.addAll(
+        _extractList(next).map<Product>((p) => _normalizeProduct(p)),
+      );
+    }
+    return products;
   }
 
   @override
@@ -592,6 +661,9 @@ class HttpApiService implements ApiService {
       categoryName: categoryName,
       unitOfMeasure: p['unit_of_measure'] ?? '',
       packagingDetails: p['packaging_details'],
+      sku: p['sku']?.toString(),
+      tradeName: p['trade_name']?.toString(),
+      packSize: p['pack_size']?.toString(),
       standardPrice: Formatters.toDouble(
         p['standard_price'] ?? p['selling_price'],
       ),
@@ -689,6 +761,7 @@ class HttpApiService implements ApiService {
     List<OrderItem> items = [];
     if (o['items'] is List) {
       items = (o['items'] as List).map((i) {
+        final parsed = OrderItem.fromJson(Map<String, dynamic>.from(i as Map));
         String productName = '';
         String categoryName = '';
         String? imageUrl;
@@ -704,9 +777,13 @@ class HttpApiService implements ApiService {
         return OrderItem(
           id: i['id']?.toString() ?? '',
           productId: i['product_id']?.toString() ?? '',
-          productName: productName.isNotEmpty
-              ? productName
-              : (i['product_name'] ?? ''),
+          productName: parsed.productName.isNotEmpty
+              ? parsed.productName
+              : productName,
+          productSku: parsed.productSku,
+          packSize: parsed.packSize,
+          batchNumber: parsed.batchNumber,
+          expiresAt: parsed.expiresAt,
           categoryName: categoryName.isNotEmpty
               ? categoryName
               : (i['category_name'] ?? ''),
@@ -1257,27 +1334,27 @@ class HttpApiService implements ApiService {
     }
     final orderIds = paymentData['order_ids'];
     if (orderIds is List && orderIds.isNotEmpty) {
-      for (final id in orderIds) {
-        fields['order_ids[]'] = id.toString();
+      for (var index = 0; index < orderIds.length; index++) {
+        fields['order_ids[$index]'] = orderIds[index].toString();
       }
     } else if (paymentData['order_id'] != null) {
       fields['order_id'] = paymentData['order_id'].toString();
     }
 
-    // Handle file upload
-    List<http.MultipartFile> files = [];
-    if (paymentData['proof_file_path'] != null && !kIsWeb) {
-      // File upload only supported on native platforms
-      // ignore: avoid_dynamic_calls
-      try {
-        // Use conditional import approach - on native, read file bytes
-        final filePath = paymentData['proof_file_path'] as String;
-        files.add(
-          await http.MultipartFile.fromPath('proof_of_payment', filePath),
-        );
-      } catch (_) {
-        // File not available - submit without proof
-      }
+    final files = <http.MultipartFile>[];
+    final proofBytes = paymentData['proof_file_bytes'];
+    if (proofBytes is List<int>) {
+      files.add(
+        http.MultipartFile.fromBytes(
+          'proof_of_payment',
+          proofBytes,
+          filename:
+              paymentData['proof_file_name'] as String? ?? 'payment-photo.jpg',
+        ),
+      );
+    } else if (paymentData['proof_file_path'] case final String path
+        when !kIsWeb) {
+      files.add(await http.MultipartFile.fromPath('proof_of_payment', path));
     }
 
     final response = await _postMultipart('/franchise/payments', fields, files);

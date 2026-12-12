@@ -1,6 +1,8 @@
 import '../../widgets/common/brand_identity.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/validators.dart';
 import '../../providers/auth_provider.dart';
@@ -22,14 +24,32 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
     final auth = context.read<AuthProvider>();
-    final success = await auth.login(
-      _emailController.text.trim(),
-      _passwordController.text,
-    );
-    if (!mounted || success) return;
+    await auth.login(_emailController.text.trim(), _passwordController.text);
+  }
+
+  Future<void> _copySupportDetails(String details) async {
+    await Clipboard.setData(ClipboardData(text: details));
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Access details copied')));
+  }
+
+  Future<void> _openWebSignIn() async {
+    try {
+      if (await launchUrl(
+        Uri.parse('https://app.farmmantra.ug/login'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on PlatformException {
+      // The displayed link is still available to open manually.
+    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(auth.error ?? 'Unable to sign in. Please try again.'),
+      const SnackBar(
+        content: Text('Open app.farmmantra.ug/login in your browser.'),
       ),
     );
   }
@@ -179,6 +199,45 @@ class _LoginScreenState extends State<LoginScreen> {
                                   isLoading: auth.isLoading,
                                   onPressed: _handleLogin,
                                 ),
+                                if (auth.error case final error?)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 12),
+                                    child: Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        error,
+                                        style: TextStyle(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.error,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                if (auth.canRetrySavedSession)
+                                  TextButton(
+                                    onPressed: auth.isLoading
+                                        ? null
+                                        : auth.retrySavedSession,
+                                    child: const Text('Retry saved sign-in'),
+                                  ),
+                                if (auth.accessSupportDetails
+                                    case final details?)
+                                  Wrap(
+                                    children: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            _copySupportDetails(details),
+                                        child: const Text(
+                                          'Copy access details',
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: _openWebSignIn,
+                                        child: const Text('Open web sign-in'),
+                                      ),
+                                    ],
+                                  ),
                                 const SizedBox(height: 12),
                                 Center(
                                   child: TextButton(

@@ -19,8 +19,6 @@ import '../../../widgets/common/status_badge.dart';
 import '../../../widgets/common/error_view.dart';
 import '../../../widgets/common/loading_view.dart';
 
-import '../../../widgets/common/product_image.dart';
-
 class StaffOrderDetailScreen extends StatefulWidget {
   final String orderId;
 
@@ -218,14 +216,6 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen>
         children: [
           Row(
             children: [
-              ProductImage(
-                imageUrl: item.imageUrl,
-                productName: item.productName,
-                width: 52,
-                height: 52,
-                borderRadius: 8,
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -236,6 +226,7 @@ class _StaffOrderDetailScreenState extends State<StaffOrderDetailScreen>
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    if (item.packLabel.isNotEmpty) Text(item.packLabel),
                     const SizedBox(height: 4),
                     Text(
                       '${item.quantity} x ${Formatters.currency(item.unitPrice)}',

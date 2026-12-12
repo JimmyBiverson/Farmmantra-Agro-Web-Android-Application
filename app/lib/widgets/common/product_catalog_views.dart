@@ -46,7 +46,7 @@ class ProductCatalogueCard extends StatelessWidget {
           ),
         ),
         Text(
-          product.name,
+          product.displayTradeName,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
@@ -56,12 +56,9 @@ class ProductCatalogueCard extends StatelessWidget {
             height: 1.12,
           ),
         ),
-        if (product.packagingDetails?.isNotEmpty == true ||
-            product.unitOfMeasure.isNotEmpty)
+        if (product.displayPackSize.isNotEmpty)
           Text(
-            product.packagingDetails?.isNotEmpty == true
-                ? product.packagingDetails!
-                : 'Per ${product.unitOfMeasure.toLowerCase()}',
+            product.displayPackSize,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: Color(0xff536359), fontSize: 12),
@@ -193,7 +190,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
     }.where((url) => url.isNotEmpty).toList();
     final details = [
       ('Product code', product.sku),
-      ('Pack size', product.packagingDetails),
+      ('Pack size', product.displayPackSize),
       ('Unit', product.unitOfMeasure),
       ('Active ingredient', product.activeIngredient),
       ('Batch number', product.batchNumber),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:http/http.dart' as http;
+import '../core/constants/api_endpoints.dart';
 import '../core/enums/user_role.dart';
 import '../core/exceptions/app_exception.dart';
 import '../models/user.dart';
@@ -24,7 +25,9 @@ class AuthProvider extends ChangeNotifier {
   bool _isLoading = false;
   bool _isInitialized = false;
   bool _introPending = false;
+  bool _canRetrySavedSession = false;
   String? _error;
+  String? _accessSupportDetails;
 
   User? get user => _user;
   String? get token => _token;
@@ -32,7 +35,9 @@ class AuthProvider extends ChangeNotifier {
   bool get isInitialized => _isInitialized;
   bool get isAuthenticated => _token != null && _user != null;
   bool get introPending => isAuthenticated && _introPending;
+  bool get canRetrySavedSession => _canRetrySavedSession && !isAuthenticated;
   String? get error => _error;
+  String? get accessSupportDetails => _accessSupportDetails;
   UserRole? get userRole => _user?.role;
 
   void _syncToken(String? token) {
@@ -76,22 +81,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final savedToken = _storage.getToken();
-      if (savedToken != null) {
-        _syncToken(savedToken);
-        _user = await _apiService.getProfile();
-        _syncRole(_user?.role);
-        final user = _user;
-        if (user != null) _enterAuthenticatedSession(user);
-      }
-    } catch (e) {
-      // Token invalid or network error — clear and proceed to login
-      await NotificationService().clearAuthenticatedDevice();
-      await _storage.clearAuthData();
-      _syncToken(null);
-      _syncRole(null);
-      _user = null;
-      _introPending = false;
+      await _restoreSavedSession();
     } finally {
       final remaining = 850 - startup.elapsedMilliseconds;
       if (remaining > 0) {
@@ -102,9 +92,59 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> retrySavedSession() async {
+    if (!canRetrySavedSession || _isLoading) return;
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _restoreSavedSession();
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _restoreSavedSession() async {
+    final savedToken = _storage.getToken();
+    if (savedToken == null) return;
+    final startedAt = DateTime.now();
+    _error = null;
+    _accessSupportDetails = null;
+    _canRetrySavedSession = false;
+    _syncToken(savedToken);
+
+    try {
+      final user = await _apiService.getProfile();
+      _user = user;
+      _syncRole(user.role);
+      _enterAuthenticatedSession(user);
+    } catch (error) {
+      _user = null;
+      _syncToken(null);
+      _syncRole(null);
+      _introPending = false;
+      if (error is AuthException && error.statusCode == 401) {
+        _error = error.message;
+        await NotificationService().clearAuthenticatedDevice();
+        await _storage.clearAuthData();
+        return;
+      }
+
+      // Preserve the token for another server verification without using
+      // cached account data to grant access.
+      _canRetrySavedSession = true;
+      _error =
+          'Farmmantra could not verify your saved session. Try reconnecting.';
+      _recordAccessFailure(error, ApiEndpoints.me, startedAt);
+    }
+  }
+
   Future<bool> login(String email, String password) async {
+    if (_isLoading) return false;
+    final startedAt = DateTime.now();
     _isLoading = true;
     _error = null;
+    _accessSupportDetails = null;
     notifyListeners();
 
     try {
@@ -119,6 +159,7 @@ class AuthProvider extends ChangeNotifier {
 
       _syncToken(token);
       _user = user;
+      _canRetrySavedSession = false;
       _syncRole(user.role);
       _enterAuthenticatedSession(user);
 
@@ -132,16 +173,44 @@ class AuthProvider extends ChangeNotifier {
       return false;
     } on AppException catch (e) {
       _error = e.message;
+      _recordAccessFailure(e, ApiEndpoints.login, startedAt);
       _isLoading = false;
       notifyListeners();
       return false;
-    } catch (e, stackTrace) {
-      debugPrint('AuthProvider.login error: $e\n$stackTrace');
+    } catch (e) {
+      debugPrint('AuthProvider.login failed with ${e.runtimeType}');
       _error = _mapLoginError(e);
+      _recordAccessFailure(e, ApiEndpoints.login, startedAt);
       _isLoading = false;
       notifyListeners();
       return false;
     }
+  }
+
+  void _recordAccessFailure(Object error, String path, DateTime startedAt) {
+    final String category;
+    final int? status;
+    if (error is ServerException || error is NetworkException) {
+      final failure = error as AppException;
+      category = failure.code ?? 'ACCESS_ERROR';
+      status = failure.statusCode;
+    } else if (error is http.ClientException || error is TimeoutException) {
+      category = error is TimeoutException
+          ? 'REQUEST_TIMEOUT'
+          : 'CONNECTION_FAILED';
+      status = null;
+    } else {
+      return;
+    }
+
+    final endpoint = Uri.tryParse('${ApiEndpoints.baseUrl}$path');
+    _accessSupportDetails = [
+      'Farmmantra app access',
+      'UTC ${startedAt.toUtc().toIso8601String()}',
+      if (endpoint != null && endpoint.hasAuthority)
+        '${endpoint.host}${endpoint.path}',
+      [category, if (status != null) 'HTTP $status'].join(' · '),
+    ].join('\n');
   }
 
   /// Map unexpected exceptions to a useful, user-facing message.
@@ -161,7 +230,7 @@ class AuthProvider extends ChangeNotifier {
     if (error is FormatException) {
       return 'The server returned an unexpected response. Please try again.';
     }
-    return 'An unexpected error occurred ($error). Please try again.';
+    return 'Farmmantra could not finish signing in. Please try again.';
   }
 
   Future<void> logout() async {
@@ -174,9 +243,11 @@ class AuthProvider extends ChangeNotifier {
 
     _user = null;
     _introPending = false;
+    _canRetrySavedSession = false;
     _syncToken(null);
     _syncRole(null);
     _error = null;
+    _accessSupportDetails = null;
     await _storage.clearAuthData();
     notifyListeners();
   }
@@ -262,6 +333,7 @@ class AuthProvider extends ChangeNotifier {
 
   void clearError() {
     _error = null;
+    _accessSupportDetails = null;
     notifyListeners();
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:farmmantra/core/constants/api_endpoints.dart';
@@ -52,14 +53,20 @@ void main() {
     'login retains redirect and hosting status on an HTML response',
     () async {
       for (final (status, code) in [
+        (200, 'UNREADABLE_RESPONSE'),
         (302, 'UNEXPECTED_REDIRECT'),
+        (401, 'UNREADABLE_RESPONSE'),
         (403, 'UNREADABLE_RESPONSE'),
         (419, 'UNREADABLE_RESPONSE'),
         (502, 'SERVER_ERROR'),
       ]) {
         final api = HttpApiService(
           client: MockClient(
-            (_) async => http.Response('<html>Host page</html>', status),
+            (_) async => http.Response(
+              '<html>Host page</html>',
+              status,
+              headers: {'content-type': 'text/html'},
+            ),
           ),
         );
         await expectLater(
@@ -71,6 +78,71 @@ void main() {
           ),
         );
       }
+    },
+  );
+
+  test(
+    'login distinguishes a timeout, DNS and secure connection failures',
+    () async {
+      for (final (failure, code) in [
+        (TimeoutException('sign-in timed out'), 'REQUEST_TIMEOUT'),
+        (
+          http.ClientException("Failed host lookup: 'app.farmmantra.ug'"),
+          'HOST_LOOKUP_FAILED',
+        ),
+        (
+          http.ClientException('Certificate verify failed'),
+          'SECURE_CONNECTION_FAILED',
+        ),
+        (http.ClientException('Connection reset'), 'CONNECTION_FAILED'),
+      ]) {
+        final api = HttpApiService(
+          client: MockClient((_) async => throw failure),
+        );
+        await expectLater(
+          api.login('test@example.invalid', 'test-only'),
+          throwsA(
+            isA<NetworkException>().having((error) => error.code, 'code', code),
+          ),
+        );
+      }
+    },
+  );
+
+  test('a saved session needs an identifiable server account', () async {
+    final api = HttpApiService(
+      client: MockClient((_) async => http.Response('{"user":{}}', 200)),
+    );
+    await expectLater(
+      api.getProfile(),
+      throwsA(
+        isA<ServerException>().having(
+          (error) => error.code,
+          'code',
+          'INCOMPLETE_PROFILE',
+        ),
+      ),
+    );
+  });
+
+  test(
+    'only a readable API authorization response invalidates a session',
+    () async {
+      final api = HttpApiService(
+        client: MockClient(
+          (_) async => http.Response('{"message":"Unauthenticated."}', 401),
+        ),
+      );
+      await expectLater(
+        api.getProfile(),
+        throwsA(
+          isA<AuthException>().having(
+            (error) => error.statusCode,
+            'status',
+            401,
+          ),
+        ),
+      );
     },
   );
 

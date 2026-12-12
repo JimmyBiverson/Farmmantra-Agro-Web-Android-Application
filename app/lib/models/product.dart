@@ -46,6 +46,8 @@ class Product {
   final String categoryName;
   final String unitOfMeasure;
   final String? packagingDetails;
+  final String? tradeName;
+  final String? packSize;
   final String? sku;
   final String? activeIngredient;
   final String? batchNumber;
@@ -77,6 +79,8 @@ class Product {
     required this.categoryName,
     required this.unitOfMeasure,
     this.packagingDetails,
+    this.tradeName,
+    this.packSize,
     this.sku,
     this.activeIngredient,
     this.batchNumber,
@@ -157,6 +161,8 @@ class Product {
           : (json['category_name'] ?? ''),
       unitOfMeasure: json['unit_of_measure'] ?? '',
       packagingDetails: json['packaging_details'],
+      tradeName: json['trade_name']?.toString(),
+      packSize: json['pack_size']?.toString(),
       sku: json['sku']?.toString(),
       activeIngredient: json['active_ingredient']?.toString(),
       batchNumber: json['batch_number']?.toString(),
@@ -196,6 +202,24 @@ class Product {
           ? DateTime.tryParse(json['created_at'].toString())
           : null,
     );
+  }
+
+  String get displayTradeName =>
+      tradeName?.trim().isNotEmpty == true ? tradeName!.trim() : name;
+
+  String get displayPackSize => [packSize, packagingDetails, unitOfMeasure]
+      .whereType<String>()
+      .map((value) => value.trim())
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+
+  bool matchesCatalogue(String query) {
+    final term = query.trim().toLowerCase();
+    return [
+      name,
+      displayTradeName,
+      displayPackSize,
+      sku ?? '',
+    ].any((value) => value.toLowerCase().contains(term));
   }
 
   static double _toDouble(dynamic value) {

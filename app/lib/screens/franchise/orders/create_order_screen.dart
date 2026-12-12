@@ -11,12 +11,13 @@ import '../../../widgets/common/app_button.dart';
 import '../../../widgets/common/app_card.dart';
 import '../../../widgets/common/error_view.dart';
 import '../../../widgets/common/loading_view.dart';
-import '../../../widgets/common/product_image.dart';
 import '../../../services/notification_service.dart';
 import 'order_detail_screen.dart';
 
 class CreateOrderScreen extends StatefulWidget {
-  const CreateOrderScreen({super.key});
+  const CreateOrderScreen({super.key, this.initialSearch = ''});
+
+  final String initialSearch;
 
   @override
   State<CreateOrderScreen> createState() => _CreateOrderScreenState();
@@ -24,6 +25,28 @@ class CreateOrderScreen extends StatefulWidget {
 
 class _CreateOrderScreenState extends State<CreateOrderScreen> {
   bool _isSubmitting = false;
+  late bool _choosingProducts;
+  late final TextEditingController _search;
+
+  @override
+  void initState() {
+    super.initState();
+    _search = TextEditingController(text: widget.initialSearch);
+    _choosingProducts =
+        widget.initialSearch.isNotEmpty ||
+        context.read<OrderProvider>().cartItems.isEmpty;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<ProductProvider>().loadProducts(resetFilters: false);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   /// 'credit' = pay later within the credit limit; 'cash' = pay (mobile
   /// money / bank) before the warehouse dispatches.
@@ -56,9 +79,12 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
         title: const Text('Create Order'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add),
-            onPressed: () => Navigator.of(context).pop(),
-            tooltip: 'Add Products',
+            icon: Icon(
+              _choosingProducts ? Icons.shopping_cart_outlined : Icons.add,
+            ),
+            onPressed: () =>
+                setState(() => _choosingProducts = !_choosingProducts),
+            tooltip: _choosingProducts ? 'Review order' : 'Add products',
           ),
         ],
       ),
@@ -66,11 +92,77 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
         isLoading: _isSubmitting,
         child: Column(
           children: [
-            Expanded(child: _buildCartBody()),
-            _buildOrderSummary(),
+            Expanded(
+              child: _choosingProducts
+                  ? _buildProductChoices()
+                  : _buildCartBody(),
+            ),
+            if (!_choosingProducts) _buildOrderSummary(),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildProductChoices() {
+    final provider = context.watch<ProductProvider>();
+    final orders = context.watch<OrderProvider>();
+    final products = provider.allProducts
+        .where((product) => product.matchesCatalogue(_search.text))
+        .toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: TextField(
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Search by trade name or SKU',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+        ),
+        if (provider.isLoading) const LinearProgressIndicator(),
+        if (provider.error != null)
+          TextButton(
+            onPressed: () => provider.loadProducts(resetFilters: false),
+            child: const Text('Retry loading products'),
+          ),
+        Expanded(
+          child: products.isEmpty && !provider.isLoading
+              ? const Center(child: Text('No matching products'))
+              : ListView.builder(
+                  itemCount: products.length,
+                  itemBuilder: (_, index) {
+                    final p = products[index];
+                    final count = orders.cartItems[p.id];
+                    return ListTile(
+                      title: Text(p.displayTradeName),
+                      subtitle: Text(
+                        [
+                          if (p.sku?.isNotEmpty == true) p.sku!,
+                          if (p.displayPackSize.isNotEmpty) p.displayPackSize,
+                          Formatters.currency(p.getPriceForQuantity(1)),
+                        ].join(' · '),
+                      ),
+                      trailing: TextButton(
+                        onPressed: () => orders.addToCart(p.id, 1),
+                        child: Text(count == null ? 'Add' : 'Add ($count)'),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (orders.cartItems.isNotEmpty)
+          SafeArea(
+            minimum: const EdgeInsets.all(16),
+            child: FilledButton(
+              onPressed: () => setState(() => _choosingProducts = false),
+              child: const Text('Review order'),
+            ),
+          ),
+      ],
     );
   }
 
@@ -109,8 +201,11 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     final applicableSlab = product?.getApplicableSlab(quantity);
     final unitPrice = product?.getPriceForQuantity(quantity) ?? 0;
     final totalPrice = unitPrice * quantity;
-    final productName = product?.name ?? 'Unknown Product';
-    final categoryName = product?.categoryName ?? '';
+    final productName = product?.displayTradeName ?? 'Unknown Product';
+    final packLabel = [
+      product?.sku,
+      product?.displayPackSize,
+    ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
 
     return AppCard(
       padding: const EdgeInsets.all(12),
@@ -119,14 +214,6 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
         children: [
           Row(
             children: [
-              ProductImage(
-                imageUrl: product?.imageUrl,
-                productName: productName,
-                width: 56,
-                height: 56,
-                borderRadius: 8,
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,7 +228,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      categoryName,
+                      packLabel,
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.textSecondary,

@@ -10,6 +10,8 @@ class ProductProvider extends ChangeNotifier {
 
   List<ProductCategory> _categories = [];
   List<Product> _products = [];
+  final Map<String, Product> _knownProducts = {};
+  int _requestNumber = 0;
   List<Product> _filteredProducts = [];
   String? _selectedCategory;
   bool _isLoading = false;
@@ -20,7 +22,7 @@ class ProductProvider extends ChangeNotifier {
       _filteredProducts.isNotEmpty || _searchQuery.isNotEmpty
       ? _filteredProducts
       : _products;
-  List<Product> get allProducts => _products;
+  List<Product> get allProducts => _knownProducts.values.toList();
   String? get selectedCategory => _selectedCategory;
   bool get isLoading => _isLoading;
   String? get error => _error;
@@ -49,6 +51,7 @@ class ProductProvider extends ChangeNotifier {
     bool silent = false,
     bool resetFilters = true,
   }) async {
+    final requestNumber = ++_requestNumber;
     if (!silent) {
       _isLoading = true;
       _error = null;
@@ -56,7 +59,11 @@ class ProductProvider extends ChangeNotifier {
     }
 
     try {
-      _products = await _apiService.getProducts(categoryId: categoryId);
+      final products = await _apiService.getProducts(categoryId: categoryId);
+      if (requestNumber != _requestNumber) return;
+      _products = products;
+      if (categoryId == null) _knownProducts.clear();
+      _knownProducts.addEntries(products.map((p) => MapEntry(p.id, p)));
       _selectedCategory = categoryId;
       if (resetFilters) {
         _searchQuery = '';
@@ -67,6 +74,7 @@ class ProductProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     } catch (e) {
+      if (requestNumber != _requestNumber) return;
       _isLoading = false;
       if (!silent) _error = errorMessageOf(e, 'Failed to load products');
       notifyListeners();
@@ -93,7 +101,7 @@ class ProductProvider extends ChangeNotifier {
       _filteredProducts = _products
           .where(
             (p) =>
-                p.name.toLowerCase().contains(lower) ||
+                p.matchesCatalogue(lower) ||
                 p.categoryName.toLowerCase().contains(lower) ||
                 (p.description?.toLowerCase().contains(lower) ?? false),
           )

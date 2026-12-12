@@ -8,11 +8,9 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../models/order.dart';
 import '../../../providers/order_provider.dart';
-import '../../../providers/product_provider.dart';
 import '../../../widgets/common/app_card.dart';
 import '../../../widgets/common/error_view.dart';
 import '../../../widgets/common/loading_view.dart';
-import '../../../widgets/common/product_image.dart';
 import '../../../widgets/common/status_badge.dart';
 import '../payments/payment_screen.dart';
 import '../../../services/api/api_service.dart';
@@ -343,7 +341,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
   }
 
   Widget _buildOrderItems(Order order) {
-    final products = context.read<ProductProvider>().allProducts;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -357,30 +354,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
             ),
           ),
           const SizedBox(height: 12),
-          ...order.items.map((item) {
-            final product = products
-                .where((p) => p.id == item.productId)
-                .firstOrNull;
-            return _buildOrderItemRow(item, product?.imageUrl);
-          }),
+          ...order.items.map(_buildOrderItemRow),
         ],
       ),
     );
   }
 
-  Widget _buildOrderItemRow(OrderItem item, String? imageUrl) {
+  Widget _buildOrderItemRow(OrderItem item) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          ProductImage(
-            imageUrl: imageUrl,
-            productName: item.productName,
-            width: 44,
-            height: 44,
-            borderRadius: 8,
-          ),
-          const SizedBox(width: 10),
           Expanded(
             flex: 3,
             child: Column(
@@ -395,7 +379,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  item.categoryName,
+                  item.packLabel,
                   style: const TextStyle(
                     fontSize: 11,
                     color: AppColors.textSecondary,

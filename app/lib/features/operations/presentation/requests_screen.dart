@@ -56,6 +56,14 @@ class _RequestsScreenState extends State<RequestsScreen> {
                     child: ChoiceChip(
                       label: Text(entry.value),
                       selected: type == entry.key,
+                      backgroundColor: Theme.of(context).colorScheme.surface,
+                      selectedColor: Theme.of(context).colorScheme.primary,
+                      checkmarkColor: Theme.of(context).colorScheme.onPrimary,
+                      labelStyle: TextStyle(
+                        color: type == entry.key
+                            ? Theme.of(context).colorScheme.onPrimary
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
                       onSelected: (_) => setState(() => type = entry.key),
                     ),
                   ),

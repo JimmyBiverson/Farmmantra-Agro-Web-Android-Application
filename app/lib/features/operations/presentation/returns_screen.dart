@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../core/enums/user_role.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../widgets/common/franchise_photo_source.dart';
 import '../data/operations_api.dart';
 import 'workspace_ui.dart';
 
@@ -41,13 +41,16 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
         path: 'operations/returns',
         emptyTitle: 'No goods returns',
         emptyMessage:
-            'Returns follow Sales Head review, Admin review, then physical receipt at the warehouse.',
+            'After Sales Head and Admin approval, dispatch the goods for Central Warehouse to confirm receipt.',
         builder: (context, r, reload) {
           final stage = r['status'];
+          final canDispatch =
+              stage == 'warehouse' && role == UserRole.franchisePartner;
           final canAct =
               (stage == 'sales_head' && role == UserRole.salesHead) ||
               (stage == 'admin' && role == UserRole.systemAdministrator) ||
-              (stage == 'warehouse' && role == UserRole.warehouse);
+              ((stage == 'warehouse' || stage == 'in_transit') &&
+                  role == UserRole.warehouse);
           return Card(
             margin: const EdgeInsets.only(bottom: 16),
             elevation: 0,
@@ -56,7 +59,12 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  StatusPill(stage),
+                  StatusPill(switch (stage) {
+                    'warehouse' => 'Awaiting dispatch',
+                    'in_transit' => 'In transit',
+                    'received' => 'Returned successfully',
+                    _ => stage,
+                  }),
                   const SizedBox(height: 12),
                   Text(
                     r['number'],
@@ -95,28 +103,37 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                         ),
                       ),
                     ),
+                  if (canDispatch)
+                    FilledButton(
+                      onPressed: busy.contains(r['id'].toString())
+                          ? null
+                          : () => _dispatch(r, reload),
+                      child: const Text('Dispatch return'),
+                    ),
                   if (canAct)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
                       child: Wrap(
                         spacing: 10,
                         children: [
-                          OutlinedButton(
-                            onPressed: busy.contains(r['id'].toString())
-                                ? null
-                                : () => _review(r, false, reload),
-                            child: const Text('Decline'),
-                          ),
-                          FilledButton(
-                            onPressed: busy.contains(r['id'].toString())
-                                ? null
-                                : () => _review(r, true, reload),
-                            child: Text(
-                              stage == 'warehouse'
-                                  ? 'Confirm physically received'
-                                  : 'Approve return',
+                          if (stage != 'in_transit')
+                            OutlinedButton(
+                              onPressed: busy.contains(r['id'].toString())
+                                  ? null
+                                  : () => _review(r, false, reload),
+                              child: const Text('Decline'),
                             ),
-                          ),
+                          if (stage != 'warehouse')
+                            FilledButton(
+                              onPressed: busy.contains(r['id'].toString())
+                                  ? null
+                                  : () => _review(r, true, reload),
+                              child: Text(
+                                stage == 'in_transit'
+                                    ? 'Confirm physically received'
+                                    : 'Approve return',
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -129,6 +146,44 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
     );
   }
 
+  Future<void> _dispatch(
+    Map<String, dynamic> record,
+    VoidCallback reload,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Dispatch goods return?'),
+        content: const Text(
+          'Confirm the goods have left the outlet. The listed quantities will be deducted from outlet stock and marked in transit.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Confirm dispatch'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final id = record['id'].toString();
+    final api = operationsApi(context);
+    setState(() => busy.add(id));
+    try {
+      await api.post('operations/returns/$id/dispatch', {});
+      if (mounted) reload();
+    } catch (error) {
+      if (mounted) showOperationError(context, error);
+    } finally {
+      api.dispose();
+      if (mounted) setState(() => busy.remove(id));
+    }
+  }
+
   Future<void> _review(
     Map<String, dynamic> r,
     bool approve,
@@ -136,7 +191,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   ) async {
     final data = await reviewNotes(
       context,
-      title: r['status'] == 'warehouse'
+      title: r['status'] == 'in_transit'
           ? 'Confirm physical receipt'
           : 'Review goods return',
     );
@@ -393,22 +448,28 @@ class _ReturnFormScreenState extends State<ReturnFormScreen> {
                 ),
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
-                  onPressed: saving
+                  onPressed: saving || photos.length >= 5
                       ? null
                       : () async {
-                          final selected = await ImagePicker().pickMultiImage(
-                            maxWidth: 1800,
-                            imageQuality: 80,
-                            limit: 5,
-                          );
-                          final files = <OperationsFile>[];
-                          for (final f in selected.take(5)) {
-                            files.add(
-                              OperationsFile(f.name, await f.readAsBytes()),
+                          try {
+                            final photo = await pickFranchisePhoto(
+                              context,
+                              maximumDimension: 1800,
                             );
-                          }
-                          if (mounted && files.isNotEmpty) {
-                            setState(() => photos = files);
+                            if (photo == null) return;
+                            final bytes = await photo.readAsBytes();
+                            if (mounted && photos.length < 5) {
+                              setState(
+                                () => photos = [
+                                  ...photos,
+                                  OperationsFile(photo.name, bytes),
+                                ],
+                              );
+                            }
+                          } catch (error) {
+                            if (context.mounted) {
+                              showOperationError(context, error);
+                            }
                           }
                         },
                   icon: const Icon(Icons.add_photo_alternate_outlined),

@@ -14,6 +14,7 @@ import '../../../widgets/common/app_button.dart';
 import '../../../widgets/common/app_card.dart';
 import '../../../widgets/common/app_text_field.dart';
 import '../../../widgets/common/error_view.dart';
+import '../../../widgets/common/franchise_photo_source.dart';
 import '../../../widgets/common/loading_view.dart';
 import '../../../widgets/common/status_badge.dart';
 
@@ -685,15 +686,16 @@ class _PaymentScreenState extends State<PaymentScreen>
   }
 
   Future<void> _pickProof() async {
-    final picker = ImagePicker();
-    final image = await picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1200,
-      maxHeight: 1200,
-      imageQuality: 85,
-    );
-    if (image != null) {
-      setState(() => _proofFile = image);
+    try {
+      final image = await pickFranchisePhoto(context, maximumDimension: 1200);
+      if (image != null && mounted) setState(() => _proofFile = image);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open the camera or photo library.'),
+        ),
+      );
     }
   }
 
@@ -704,13 +706,17 @@ class _PaymentScreenState extends State<PaymentScreen>
 
     try {
       final orderIds = _selectedOrders.map((o) => o.id).toList();
+      final proof = _proofFile;
+      final proofBytes = await proof?.readAsBytes();
+      if (!mounted) return;
       final success = await context.read<PaymentProvider>().submitPayment({
         'amount': double.parse(_amountController.text),
         'bank_name': _selectedBank,
         'payment_method': _selectedMethod ?? 'bank_transfer',
         'transaction_reference': _referenceController.text.trim(),
         if (orderIds.isNotEmpty) 'order_ids': orderIds,
-        if (_proofFile != null) 'proof_file_path': _proofFile!.path,
+        'proof_file_bytes': ?proofBytes,
+        'proof_file_name': ?proof?.name,
       });
 
       if (!mounted) return;
