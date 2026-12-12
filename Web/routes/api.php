@@ -42,7 +42,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 // ─── Public ──────────────────────────────────────────────────────
-Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:sign-in');
 Route::get('/settings/public', [SettingsController::class, 'public']);
 Route::get('/slides', [NewsController::class, 'slides']);
 Route::get('/news', [NewsController::class, 'news']);

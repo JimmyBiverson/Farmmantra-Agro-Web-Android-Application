@@ -72,7 +72,7 @@ Route::get('/product-asset/{path}', function (string $path) {
 })->where('path', '.*')->name('product.asset');
 
 Route::get('/login', [WebController::class, 'showLogin'])->name('login');
-Route::post('/login', [WebController::class, 'login'])->name('web.login.submit')->middleware('throttle:10,1');
+Route::post('/login', [WebController::class, 'login'])->name('web.login.submit')->middleware('throttle:sign-in');
 
 // Printable documents opened from the mobile app (short-lived signed link).
 Route::get('/print/signed', [AccountsController::class, 'printSigned'])->name('print.signed')->middleware('signed');

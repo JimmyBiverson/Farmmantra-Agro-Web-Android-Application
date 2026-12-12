@@ -7,9 +7,13 @@ use App\Models\Order;
 use App\Models\PaymentSubmission;
 use App\Models\Setting;
 use App\Models\WarehouseInventory;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -20,6 +24,17 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        RateLimiter::for('sign-in', function (Request $request): array {
+            $email = $request->input('email');
+            $account = is_string($email) ? Str::lower(trim($email)) : '';
+            $ip = $request->ip();
+
+            return [
+                Limit::perMinute(10)->by('account:'.$ip.':'.hash('sha256', $account)),
+                Limit::perMinute(60)->by('ip:'.$ip),
+            ];
+        });
+
         View::composer('*', function ($view) {
             $context = request()->attributes->get('farmmantra.view_context');
             if (is_array($context)) {
