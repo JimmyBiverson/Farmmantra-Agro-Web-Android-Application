@@ -14,11 +14,12 @@
 </div>
 @php $receiptItems = $order->stockReceipt?->items?->keyBy('order_item_id'); @endphp
 <table>
-    <thead><tr><th>#</th><th>Product</th><th>SKU</th><th class="num">Qty</th>@if($deliveryNote)<th>Batch / expiry</th><th class="num">Received</th><th>Notes</th>@else<th class="num">Unit price</th><th class="num">Amount</th>@endif</tr></thead>
+    <thead><tr><th>#</th><th>Trade name</th><th>SKU</th><th>Pack size</th><th class="num">Qty</th>@if($deliveryNote)<th>Batch / expiry</th><th class="num">Received</th><th>Notes</th>@else<th class="num">Unit price</th><th class="num">Amount</th>@endif</tr></thead>
     <tbody>
     @foreach($order->items as $i => $item)
+    @php $label = $item->catalogueLabel(); @endphp
     <tr>
-        <td>{{ $i + 1 }}</td><td>{{ $item->product?->name }}</td><td>{{ $item->product?->sku }}</td>
+        <td>{{ $i + 1 }}</td><td>{{ $label['trade_name'] }}</td><td>{{ $label['sku'] }}</td><td>{{ $label['pack_size'] }}</td>
         <td class="num">{{ rtrim(rtrim(number_format((float) ($item->adjusted_quantity ?? $item->quantity), 2), '0'), '.') }}</td>
         @if($deliveryNote)
         <td>

@@ -242,10 +242,25 @@ class NovemberRequirementsTest extends TestCase
         $data = ['order_id' => $order->id, 'items' => [['product_id' => $this->product->id, 'quantity' => 2]], 'reason' => 'Damaged', 'transport' => 'Pickup', 'photos' => [UploadedFile::fake()->image('return.jpg')]];
         $id = $this->postJson('/api/v1/operations/returns', $data)->assertCreated()->json('data.id');
         $this->assertEquals(100, WarehouseInventory::first()->quantity);
-        foreach (['sales', 'admin', 'warehouse'] as $role) {
+        foreach (['sales', 'admin'] as $role) {
             $this->login($role);
             $this->postJson("/api/v1/operations/returns/$id/review", ['approve' => true, 'notes' => 'Inspected'])->assertOk();
         }
+        $this->login('warehouse');
+        $this->postJson("/api/v1/operations/returns/$id/review", ['approve' => true, 'notes' => 'Too early'])->assertForbidden();
+        $this->postJson("/api/v1/operations/returns/$id/dispatch")->assertForbidden();
+        $this->login('franchise');
+        $this->postJson("/api/v1/operations/returns/$id/dispatch")->assertOk()->assertJsonPath('data.status', 'in_transit');
+        $this->postJson("/api/v1/operations/returns/$id/dispatch")->assertUnprocessable();
+        $this->assertEquals(8, FranchiseInventory::first()->quantity);
+        $this->assertEquals(100, WarehouseInventory::first()->quantity);
+        $this->assertEquals(0, $this->franchise->fresh()->account_balance);
+        $this->login('warehouse');
+        $this->postJson("/api/v1/operations/returns/$id/review", ['approve' => true, 'notes' => 'Physically received'])
+            ->assertOk()->assertJsonPath('data.status', 'received');
+        $this->assertTrue($this->actors['franchise']->notifications()->get()->contains(
+            fn ($notice) => str_contains($notice->data['message'], 'Received and confirmed by Central Warehouse')
+        ));
         $this->assertEquals(102, WarehouseInventory::first()->quantity);
         $this->assertEquals(8, FranchiseInventory::first()->quantity);
         $this->assertEquals(-2000, $this->franchise->fresh()->account_balance);

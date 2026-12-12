@@ -45,7 +45,10 @@
                             <td class="px-4 py-3 text-sm font-medium" style="color:var(--accent)">{{ $p->sku }}</td>
                             <td class="px-4 py-3 text-sm font-medium" style="color:var(--text-primary)">{{ $p->name }}</td>
                             <td class="px-4 py-3 text-sm" style="color:var(--text-secondary)">{{ $p->category?->name }}</td>
-                            <td class="px-4 py-3 text-sm" style="color:var(--text-secondary)">{{ $p->unit_of_measure }}</td>
+                            <td class="px-4 py-3 text-sm" style="color:var(--text-secondary)">
+                                {{ $p->catalogueLabel()['pack_size'] }}
+                                @if($p->needs_pricing)<div class="fm-muted">Draft · pricing required</div>@endif
+                            </td>
                             <td class="px-4 py-3 text-sm text-right" style="color:var(--text-primary)">
                                 @if($p->tax_enabled)
                                 <div class="flex flex-col items-end">
@@ -62,7 +65,7 @@
                             <td class="px-4 py-3 text-center">
                                 <div class="flex items-center justify-center gap-2">
                                     <button type="button" class="btn-action" title="Edit" style="color:var(--accent); background:rgba(99,102,241,0.12)"
-                                        @click="editProduct = {{ \Illuminate\Support\Js::from(['batch_number' => $p->batch_number, 'manufactured_at' => $p->manufactured_at, 'expires_at' => $p->expires_at, 'active_ingredient' => $p->active_ingredient, 'id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'category_id' => $p->category_id ? (string) $p->category_id : '', 'unit_of_measure' => $p->unit_of_measure, 'selling_price' => (string) $p->selling_price, 'farmer_price' => (string) ($p->farmer_price ?? $p->selling_price), 'standard_price' => (string) $p->standard_price, 'packaging_details' => (string) $p->packaging_details, 'description' => (string) $p->description, 'image_url' => $p->image_url, 'gallery_images' => $p->images->map(fn($img) => ['id' => $img->id, 'url' => $img->image_url]), 'is_active' => (bool) $p->is_active, 'warehouse_qty' => $p->warehouseInventory ? (float) $p->warehouseInventory->quantity : 0, 'reorder_level' => $p->warehouseInventory ? (float) $p->warehouseInventory->reorder_level : 0, 'tax_enabled' => (bool) $p->tax_enabled, 'tax_type' => $p->tax_type ?? 'percentage', 'tax_rate' => (float) $p->tax_rate, 'tax_amount' => (float) $p->tax_amount, 'final_price' => (float) ($p->final_price ?? $p->standard_price)]) }}; editing = true">
+                                        @click="editProduct = {{ \Illuminate\Support\Js::from(['batch_number' => $p->batch_number, 'manufactured_at' => $p->manufactured_at, 'expires_at' => $p->expires_at, 'active_ingredient' => $p->active_ingredient, 'id' => $p->id, 'name' => $p->name, 'trade_name' => (string) $p->trade_name, 'pack_size' => (string) $p->pack_size, 'sku' => $p->sku, 'category_id' => $p->category_id ? (string) $p->category_id : '', 'unit_of_measure' => $p->unit_of_measure, 'selling_price' => (string) $p->selling_price, 'farmer_price' => (string) ($p->farmer_price ?? $p->selling_price), 'standard_price' => (string) $p->standard_price, 'packaging_details' => (string) $p->packaging_details, 'description' => (string) $p->description, 'image_url' => $p->image_url, 'gallery_images' => $p->images->map(fn($img) => ['id' => $img->id, 'url' => $img->image_url]), 'is_active' => (bool) $p->is_active, 'warehouse_qty' => $p->warehouseInventory ? (float) $p->warehouseInventory->quantity : 0, 'reorder_level' => $p->warehouseInventory ? (float) $p->warehouseInventory->reorder_level : 0, 'tax_enabled' => (bool) $p->tax_enabled, 'tax_type' => $p->tax_type ?? 'percentage', 'tax_rate' => (float) $p->tax_rate, 'tax_amount' => (float) $p->tax_amount, 'final_price' => (float) ($p->final_price ?? $p->standard_price)]) }}; editing = true">
                                         <i class="fas fa-pen"></i>
                                     </button>
                                     <form action="{{ route('web.admin.products.delete') }}" method="POST" class="inline" onsubmit="return confirm('Delete product {{ addslashes($p->name) }}?')">
@@ -247,6 +250,10 @@
                     </div>
                 </div>
                 <p class="text-xs" style="color:var(--text-muted)">Franchises buy at the franchise price and can only sell at the retail or farmer price you set here.</p>
+                <div class="grid grid-cols-2 gap-4">
+                    <label>Trade name<input type="text" name="trade_name" maxlength="255" placeholder="e.g. ROUTHLESS"></label>
+                    <label>Pack size<input type="text" name="pack_size" maxlength="50" placeholder="e.g. 1 LTR"></label>
+                </div>
                 <div>
                     <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Packaging Details</label>
                     <input type="text" name="packaging_details" placeholder="e.g. 1L bottle, 5kg bag">
@@ -403,6 +410,10 @@
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Farmer Price (UGX)</label>
                         <input type="number" name="farmer_price" min="0" x-model="editProduct.farmer_price">
                     </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4">
+                    <label>Trade name<input name="trade_name" maxlength="255" type="text" x-model="editProduct.trade_name"></label>
+                    <label>Pack size<input name="pack_size" maxlength="50" type="text" x-model="editProduct.pack_size"></label>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Packaging Details</label>

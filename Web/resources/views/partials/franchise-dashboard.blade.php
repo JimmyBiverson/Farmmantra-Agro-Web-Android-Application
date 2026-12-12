@@ -1,4 +1,13 @@
 @php $d = $dashboard ?? []; @endphp
+@include('partials.fm-ui')
+<div class="fm-panel fm-row mb-5" style="justify-content:space-between">
+    <form class="fm-row flex-1 min-w-0" method="GET" action="{{ route('web.franchise.products') }}">
+        <label class="sr-only" for="home-product-search">Search products</label>
+        <input class="fm-input flex-1 min-w-0" id="home-product-search" name="q" type="search" placeholder="Search products by trade name or SKU">
+        <button class="fm-btn fm-btn-ghost" type="submit">Search</button>
+    </form>
+    <a class="fm-btn" href="{{ route('web.franchise.orders').'#new-order' }}"><i class="fas fa-plus" aria-hidden="true"></i> Add new order</a>
+</div>
 
 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-8">
     @php
@@ -36,7 +45,6 @@
     @endforeach
 </div>
 
-@include('partials.fm-ui')
 <div class="fm-grid mb-8">
     <div class="fm-kpi"><div class="l">Profit this month</div><div class="v" style="color:{{ ($d['summary']['profit_this_month'] ?? 0) < 0 ? '#dc2626' : '#059669' }}">UGX {{ number_format($d['summary']['profit_this_month'] ?? 0) }}</div><div class="fm-muted">Sales minus franchise cost of goods sold</div></div>
     <div class="fm-kpi"><div class="l">Sales made this month</div><div class="v">{{ number_format($d['summary']['sales_count_this_month'] ?? 0) }}</div></div>

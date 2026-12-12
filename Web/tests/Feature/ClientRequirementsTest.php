@@ -274,6 +274,8 @@ class ClientRequirementsTest extends TestCase
             'type' => 'credit_note', 'franchise_id' => $this->guluFranchise->id, 'amount' => 200000, 'reason' => 'Price correction',
         ])->assertSessionHas('success');
         $return = GoodsReturn::create(['number' => 'RET-STATEMENT', 'order_id' => $o->id, 'franchise_id' => $this->guluFranchise->id, 'user_id' => $this->gulu->id, 'status' => 'warehouse', 'reason' => 'Expired stock returned', 'transport' => 'Pickup', 'items' => [['product_id' => $this->abc1l->id, 'product_name' => $this->abc1l->name, 'quantity' => 10, 'unit_price' => 10000]]]);
+        Sanctum::actingAs($this->gulu);
+        $this->postJson('/api/operations/returns/'.$return->id.'/dispatch')->assertOk()->assertJsonPath('data.status', 'in_transit');
         Sanctum::actingAs($this->warehouse);
         $this->postJson('/api/operations/returns/'.$return->id.'/review', ['approve' => true, 'notes' => 'Physically received after reviews'])->assertOk();
 

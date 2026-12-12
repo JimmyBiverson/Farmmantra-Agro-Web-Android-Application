@@ -2,56 +2,46 @@
 @section('title', 'My Orders')
 @section('page-title', 'My Orders')
 
-@php
-$products = \App\Models\Product::with('category')->where('is_active', true)->orderBy('name')->get();
-@endphp
-
 @section('content')
 @include('partials.fm-ui')
-<div x-data="{ items: [{product_id: '', quantity: 1}], addItem() { this.items.push({product_id: '', quantity: 1}); }, removeItem(i) { this.items.splice(i, 1); } }">
+@php
+    $orderProducts = $products->map(fn ($product) => $product->catalogueLabel() + [
+        'id' => (string) $product->id,
+        'price' => 'UGX '.number_format($product->effective_price, 2),
+    ]);
+@endphp
+<div x-data="{
+        products: @js($orderProducts),
+        search: @js(request()->string('q')->toString()),
+        items: [{key: 0, product_id: @js(request()->string('product')->toString()), quantity: 1}],
+        nextKey: 1,
+        addItem() { this.items.push({key: this.nextKey++, product_id: '', quantity: 1}); },
+        removeItem(i) { this.items.splice(i, 1); },
+        visibleProducts(selected) {
+            const term = this.search.trim().toLowerCase();
+            return this.products.filter(product => product.id === selected || [product.trade_name, product.sku, product.pack_size].some(value => value.toLowerCase().includes(term)));
+        }
+    }">
 
-    <div class="card-full mb-6">
-        <div class="card-header">
-            <h3 class="text-sm font-semibold" style="color:var(--text-primary)">Product Catalog</h3>
-        </div>
-        <div class="card-body">
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-                @foreach($products as $p)
-                <div class="rounded-xl border p-3 flex flex-col" style="border-color:var(--border-color); background:var(--bg-input)">
-                    <div style="width:100%;height:7rem;border-radius:0.5rem;margin-bottom:0.5rem;display:flex;align-items:center;justify-content:center;background:var(--bg-card);overflow:hidden">
-                        @if($p->image_url)
-                        <img src="{{ $p->image_url }}" alt="{{ $p->name }}" style="height:100%;max-width:100%;object-fit:contain;background:var(--bg-card)" loading="lazy">
-                        @else
-                        <div class="flex items-center justify-center text-xs" style="color:var(--text-muted)"><i class="fas fa-flask fa-2x"></i></div>
-                        @endif
-                    </div>
-                    <div class="text-xs font-semibold leading-tight mb-0.5" style="color:var(--text-primary)">{{ $p->name }}</div>
-                    <div class="text-[10px] mb-1.5" style="color:var(--text-muted)">{{ $p->category?->name }} · {{ $p->unit_of_measure }}</div>
-                    <div class="text-xs font-bold mt-auto" style="color:var(--accent)">UGX {{ number_format($p->standard_price) }} <span class="fm-muted" style="font-weight:400">franchise</span></div>
-                    <div class="fm-muted">Retail {{ number_format($p->retail_price) }} · Farmer {{ number_format($p->farmer_unit_price) }}</div>
-                </div>
-                @endforeach
-            </div>
-        </div>
-    </div>
-
-    <div class="card-full mb-6">
+    <div class="card-full mb-6" id="new-order">
         <div class="card-header">
             <h3 class="text-sm font-semibold" style="color:var(--text-primary)">Place New Order</h3>
         </div>
         <div class="card-body">
             <form action="{{ route('web.franchise.orders.place') }}" method="POST">
                 @csrf
+                <label class="fm-label" for="new-order-search">Search products by trade name or SKU</label>
+                <input class="fm-input mb-4" id="new-order-search" type="search" x-model.debounce.150ms="search" placeholder="e.g. ROUTHLESS">
 
-                <template x-for="(item, index) in items" :key="index">
-                    <div class="flex gap-3 items-end mb-3">
-                        <div class="flex-1">
+                <template x-for="(item, index) in items" :key="item.key">
+                    <div class="flex gap-3 flex-wrap items-end mb-3">
+                        <div class="min-w-0 w-full sm:flex-1">
                             <label class="block text-xs font-medium mb-1" style="color:var(--text-secondary)">Product</label>
                             <select :name="'items[' + index + '][product_id]'" x-model="item.product_id" required class="w-full rounded-lg border px-3 py-2.5 text-sm" style="background:var(--bg-input); border-color:var(--border-color); color:var(--text-primary)">
                                 <option value="">Select product</option>
-                                @foreach($products as $p)
-                                <option value="{{ $p->id }}">{{ $p->name }} ({{ $p->sku }}) — UGX {{ number_format($p->standard_price) }}</option>
-                                @endforeach
+                                <template x-for="product in visibleProducts(item.product_id)" :key="product.id">
+                                    <option :value="product.id" x-text="[product.trade_name, product.pack_size, product.sku, product.price].filter(Boolean).join(' · ')" :selected="item.product_id === product.id"></option>
+                                </template>
                             </select>
                         </div>
                         <div class="w-28">
@@ -103,7 +93,21 @@ $products = \App\Models\Product::with('category')->where('is_active', true)->ord
                         @forelse($orders as $o)
                         <tr>
                             <td><span style="color:var(--accent); font-weight:600">{{ $o->order_number }}</span><div class="fm-muted">{{ $o->created_at->format('d M Y') }} · {{ ucfirst($o->payment_terms ?? 'credit') }}</div></td>
-                            <td>{{ $o->items->pluck('product.name')->implode(', ') }}</td>
+                            <td>
+                                <details>
+                                    <summary class="cursor-pointer" style="color:var(--accent)">{{ $o->items->count() }} {{ Str::plural('item', $o->items->count()) }}</summary>
+                                    <ul class="mt-2 space-y-2">
+                                        @foreach($o->items as $item)
+                                            @php $label = $item->catalogueLabel(); @endphp
+                                            <li>
+                                                <strong>{{ $label['trade_name'] }}</strong>
+                                                <div class="fm-muted">{{ $label['sku'] }} · {{ $label['pack_size'] }}</div>
+                                                <div>{{ $item->effective_quantity }} × UGX {{ number_format($item->unit_price, 2) }}</div>
+                                            </li>
+                                        @endforeach
+                                    </ul>
+                                </details>
+                            </td>
                             <td class="num" style="color:var(--text-primary); font-weight:600">UGX {{ number_format($o->total_amount) }}</td>
                             @php
                                 $due = $o->fulfillment_status === 'awaiting_payment' ? $o->cash_payment_remaining : $o->balance_due;

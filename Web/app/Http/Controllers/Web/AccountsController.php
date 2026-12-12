@@ -97,9 +97,7 @@ class AccountsController extends Controller
             if ($request->type === 'credit_note') {
                 return CreditNoteService::issueCreditNote($franchise, $request->user(), (float) $request->amount, $request->reason, $request->order_id);
             }
-            $items = collect($request->items)->filter(fn ($i) => ! empty($i['product_id']) && (float) ($i['quantity'] ?? 0) > 0)->values()->all();
-
-            return CreditNoteService::recordSalesReturn($franchise, $request->user(), $items, $request->reason, $request->order_id);
+            throw ValidationException::withMessages(['return' => 'Use Goods returns for Sales Head and Admin approval, franchise dispatch, and warehouse receipt.']);
         }, fn ($note) => ($note->type === 'sales_return' ? 'Sales return ' : 'Credit note ').$note->note_number.' recorded for UGX '.number_format((float) $note->amount).'.');
     }
 

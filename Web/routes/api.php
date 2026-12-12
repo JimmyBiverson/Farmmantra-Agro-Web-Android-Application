@@ -255,6 +255,7 @@ Route::middleware(['auth:sanctum', 'api.role', 'franchise.active'])->prefix('ope
     Route::get('/returns/eligible-orders', [ReturnController::class, 'eligible']);
     Route::get('/returns', [ReturnController::class, 'index']);
     Route::post('/returns', [ReturnController::class, 'store']);
+    Route::post('/returns/{return}/dispatch', [ReturnController::class, 'dispatch']);
     Route::post('/returns/{return}/review', [ReturnController::class, 'review']);
     Route::get('/returns/{return}/photos/{index}', [ReturnController::class, 'photo'])->whereNumber('index');
     Route::get('/knowledge/facets', [KnowledgeController::class, 'facets']);

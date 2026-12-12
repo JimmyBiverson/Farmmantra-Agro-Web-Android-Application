@@ -169,6 +169,7 @@ Route::middleware(AuthenticateWeb::class)->group(function () {
 
     // Franchise
     Route::get('/franchise/orders', [WebController::class, 'franchiseOrders'])->name('web.franchise.orders');
+    Route::get('/franchise/products', [WebController::class, 'franchiseProducts'])->name('web.franchise.products');
     Route::get('/franchise/sales', [WebController::class, 'franchiseSales'])->name('web.franchise.sales');
     Route::get('/franchise/inventory', [WebController::class, 'franchiseInventory'])->name('web.franchise.inventory');
     Route::get('/franchise/payments', [WebController::class, 'franchisePayments'])->name('web.franchise.payments');
@@ -288,6 +289,7 @@ Route::middleware([AuthenticateWeb::class, 'api.role', 'franchise.active'])->pre
     Route::get('/returns/eligible-orders', [ReturnController::class, 'eligible']);
     Route::get('/returns', [ReturnController::class, 'index']);
     Route::post('/returns', [ReturnController::class, 'store']);
+    Route::post('/returns/{return}/dispatch', [ReturnController::class, 'dispatch']);
     Route::post('/returns/{return}/review', [ReturnController::class, 'review']);
     Route::get('/returns/{return}/photos/{index}', [ReturnController::class, 'photo'])->whereNumber('index');
     Route::get('/knowledge/facets', [KnowledgeController::class, 'facets']);

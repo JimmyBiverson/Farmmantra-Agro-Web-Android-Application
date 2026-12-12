@@ -12,6 +12,7 @@
     <div class="flex flex-wrap gap-2">
         <a class="fm-button" href="{{ route('web.staff.inventory') }}">Warehouse stock</a>
         <a class="fm-button" href="{{ route('web.ops.warehouseReceipts.index') }}">Receipt history</a>
+        <a class="fm-button" href="{{ route('web.workspace', ['tab' => 'returns', 'status' => 'in_transit']) }}">Receive franchise returns</a>
     </div>
     <form action="{{ route('web.ops.warehouseReceipts.store') }}" method="post" class="space-y-4"
         x-data="{ lines: @js($lines), keys: @js(array_keys($lines)), nextKey: {{ count($lines) }}, blank: @js($blankLine), posting: false }"

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Validation\ValidationException;
 
 class Product extends Model
 {
@@ -11,7 +12,7 @@ class Product extends Model
 
     protected $fillable = [
         'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient',
-        'name', 'sku', 'category_id', 'unit_of_measure',
+        'name', 'trade_name', 'pack_size', 'sku', 'category_id', 'unit_of_measure',
         'packaging_details', 'description', 'selling_price', 'farmer_price',
         'standard_price', 'image', 'is_active',
         'tax_enabled', 'tax_type', 'tax_rate', 'tax_amount', 'base_price', 'final_price',
@@ -27,12 +28,24 @@ class Product extends Model
         'base_price' => 'decimal:2',
         'final_price' => 'decimal:2',
         'is_active' => 'boolean',
+        'needs_pricing' => 'boolean',
     ];
 
     protected $appends = ['image_url', 'all_images', 'effective_price', 'franchise_price', 'retail_price', 'farmer_unit_price'];
 
     protected static function booted(): void
     {
+        static::saving(function (Product $product): void {
+            if ($product->is_active && $product->needs_pricing) {
+                if (min((float) $product->standard_price, (float) $product->selling_price, (float) $product->farmer_price) <= 0) {
+                    throw ValidationException::withMessages([
+                        'standard_price' => 'Set the franchise, retailer and farmer prices before activating this SKU.',
+                    ]);
+                }
+                $product->needs_pricing = false;
+            }
+        });
+
         static::updating(function (Product $product) {
             if ($product->isDirty(['standard_price', 'selling_price', 'farmer_price'])) {
                 $product->price_changed_at = now();
@@ -43,6 +56,26 @@ class Product extends Model
     public function category()
     {
         return $this->belongsTo(Category::class);
+    }
+
+    /** @return array{sku: string, trade_name: string, pack_size: string} */
+    public function catalogueLabel(): array
+    {
+        return [
+            'sku' => (string) $this->sku,
+            'trade_name' => $this->trade_name ?: (string) $this->name,
+            'pack_size' => $this->pack_size ?: ($this->packaging_details ?: (string) $this->unit_of_measure),
+        ];
+    }
+
+    public function scopeSearchCatalogue($query, string $search)
+    {
+        return $query->where(function ($products) use ($search) {
+            $products->where('name', 'like', "%{$search}%")
+                ->orWhere('trade_name', 'like', "%{$search}%")
+                ->orWhere('sku', 'like', "%{$search}%")
+                ->orWhere('pack_size', 'like', "%{$search}%");
+        });
     }
 
     public function images()

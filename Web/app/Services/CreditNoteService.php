@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\CreditNote;
 use App\Models\Franchise;
 use App\Models\FranchiseInventory;
+use App\Models\GoodsReturn;
 use App\Models\Product;
 use App\Models\StockMovement;
 use App\Models\User;
@@ -46,66 +47,69 @@ class CreditNoteService
         });
     }
 
-    /**
-     * @param  array<int, array{product_id:int, quantity:numeric}>  $items
-     */
-    public static function recordSalesReturn(Franchise $franchise, User $actor, array $items, string $reason, ?int $orderId = null, array $unitPrices = [], bool $receiptApproved = false): CreditNote
+    /** The caller holds the return lock and records dispatch in the same transaction. */
+    public static function dispatchSalesReturn(GoodsReturn $return, User $actor): void
     {
-        if (! $receiptApproved) {
-            throw ValidationException::withMessages(['return' => 'Use the goods-return workflow: Sales Head approval, Admin approval, then warehouse receipt.']);
-        }
-        if (empty($items)) {
-            throw ValidationException::withMessages(['items' => 'Add at least one returned product.']);
-        }
-
-        return DB::transaction(function () use ($franchise, $actor, $items, $reason, $orderId, $unitPrices) {
-            $lines = [];
-            $amount = 0.0;
-            foreach ($items as $item) {
-                $qty = (float) $item['quantity'];
-                $product = Product::findOrFail($item['product_id']);
-                $inventory = FranchiseInventory::where('franchise_id', $franchise->id)->where('product_id', $product->id)->lockForUpdate()->first();
-                if ($qty <= 0 || ! $inventory || (float) $inventory->quantity < $qty) {
-                    throw ValidationException::withMessages(['items' => "{$franchise->name} does not hold {$qty} of {$product->name} to return."]);
-                }
-                $unit = (float) ($unitPrices[$product->id] ?? $product->standard_price);
-                $lines[] = ['product_id' => $product->id, 'product_name' => $product->name, 'quantity' => $qty, 'unit_price' => $unit, 'subtotal' => round($qty * $unit, 2)];
-                $amount += round($qty * $unit, 2);
-
-                $inventory->quantity -= $qty;
-                $inventory->total_value = $inventory->quantity * $unit;
-                $inventory->save();
-
-                $warehouse = WarehouseInventory::firstOrCreate(['product_id' => $product->id], ['quantity' => 0, 'reorder_level' => 0]);
-                $warehouse = WarehouseInventory::whereKey($warehouse->id)->lockForUpdate()->firstOrFail();
-                $warehouse->quantity += $qty;
-                $warehouse->save();
+        $franchise = Franchise::whereKey($return->franchise_id)->lockForUpdate()->firstOrFail();
+        foreach (collect($return->items)->sortBy('product_id') as $item) {
+            $quantity = (float) $item['quantity'];
+            $product = Product::findOrFail($item['product_id']);
+            $inventory = FranchiseInventory::where('franchise_id', $franchise->id)
+                ->where('product_id', $product->id)->lockForUpdate()->first();
+            if ($quantity <= 0 || ! $inventory || (float) $inventory->quantity < $quantity) {
+                throw ValidationException::withMessages(['items' => "{$franchise->name} does not hold {$quantity} of {$product->name} to return."]);
             }
 
-            $note = CreditNote::create([
-                'note_number' => CreditNote::generateNumber('sales_return'),
-                'franchise_id' => $franchise->id,
-                'type' => 'sales_return',
-                'order_id' => $orderId,
-                'amount' => round($amount, 2),
-                'items' => $lines,
-                'reason' => $reason,
-                'created_by' => $actor->id,
-            ]);
-            $note->update(['signature_number' => SignatureService::sign($actor, 'sales_return_recorded', $note, ['items' => $lines])->signature_number]);
+            $inventory->quantity -= $quantity;
+            $inventory->total_value = $inventory->quantity * (float) $product->standard_price;
+            $inventory->save();
 
-            foreach ($lines as $line) {
-                StockMovement::log('franchise_out', $line['product_id'], -$line['quantity'], $line['unit_price'], CreditNote::class, $note->id, "Sales return {$note->note_number} (franchise)", $actor->id);
-                StockMovement::log('warehouse_in', $line['product_id'], $line['quantity'], $line['unit_price'], CreditNote::class, $note->id, "Sales return {$note->note_number} (warehouse)", $actor->id);
-            }
+            StockMovement::log('franchise_out', $product->id, -$quantity, (float) ($item['unit_price'] ?? $product->standard_price), GoodsReturn::class, $return->id, "Goods return {$return->number} dispatched from {$franchise->name}", $actor->id);
+        }
+    }
 
-            LedgerService::settle($franchise, 'sales_return', (float) $note->amount, "Sales return {$note->note_number}: {$reason}", $note, $note->note_number, $actor->id);
-            PaymentService::allocateOutstanding($franchise->fresh());
-            ActivityLogger::log('sales_return.recorded', "Sales return {$note->note_number} for {$franchise->name}", $note, $actor->id, ['amount' => $note->amount]);
-            self::notify($franchise, "Sales return {$note->note_number} of ".number_format((float) $note->amount).' UGX was credited to your account.');
+    /** The caller holds the return lock and records receipt in the same transaction. */
+    public static function receiveSalesReturn(GoodsReturn $return, User $actor): CreditNote
+    {
+        $franchise = Franchise::whereKey($return->franchise_id)->lockForUpdate()->firstOrFail();
+        $lines = [];
+        $amount = 0.0;
+        foreach (collect($return->items)->sortBy('product_id') as $item) {
+            $quantity = (float) $item['quantity'];
+            $product = Product::findOrFail($item['product_id']);
+            $unit = (float) ($item['unit_price'] ?? $product->standard_price);
+            $subtotal = round($quantity * $unit, 2);
+            $lines[] = ['product_id' => $product->id, 'product_name' => $product->name, 'quantity' => $quantity, 'unit_price' => $unit, 'subtotal' => $subtotal];
+            $amount += $subtotal;
 
-            return $note;
-        });
+            $warehouse = WarehouseInventory::firstOrCreate(['product_id' => $product->id], ['quantity' => 0, 'reorder_level' => 0]);
+            $warehouse = WarehouseInventory::whereKey($warehouse->id)->lockForUpdate()->firstOrFail();
+            $warehouse->quantity += $quantity;
+            $warehouse->save();
+        }
+
+        $note = CreditNote::create([
+            'note_number' => CreditNote::generateNumber('sales_return'),
+            'franchise_id' => $franchise->id,
+            'type' => 'sales_return',
+            'order_id' => $return->order_id,
+            'amount' => round($amount, 2),
+            'items' => $lines,
+            'reason' => $return->reason,
+            'created_by' => $actor->id,
+        ]);
+        $note->update(['signature_number' => SignatureService::sign($actor, 'sales_return_recorded', $note, ['items' => $lines])->signature_number]);
+
+        foreach ($lines as $line) {
+            StockMovement::log('warehouse_in', $line['product_id'], $line['quantity'], $line['unit_price'], CreditNote::class, $note->id, "Goods return {$return->number} received at Central Warehouse", $actor->id);
+        }
+
+        LedgerService::settle($franchise, 'sales_return', (float) $note->amount, "Sales return {$note->note_number}: {$return->reason}", $note, $note->note_number, $actor->id);
+        PaymentService::allocateOutstanding($franchise->fresh());
+        ActivityLogger::log('sales_return.recorded', "Sales return {$note->note_number} for {$franchise->name}", $note, $actor->id, ['amount' => $note->amount]);
+        self::notify($franchise, "Sales return {$note->note_number} of ".number_format((float) $note->amount).' UGX was credited to your account.');
+
+        return $note;
     }
 
     private static function notify(Franchise $franchise, string $message): void

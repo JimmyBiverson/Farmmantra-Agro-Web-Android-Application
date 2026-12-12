@@ -7,7 +7,7 @@
 <div class="fm-grid-2 mb-6">
     <div class="fm-panel">
         <h3 class="text-sm font-semibold mb-3" style="color:var(--text-primary)">Register a customer</h3>
-        <form method="POST" action="{{ route('web.admin.customers.store') }}" class="fm-stack">
+        <form method="POST" action="{{ route('web.admin.customers.store') }}" class="fm-stack" x-data="{ createLogin: @js((bool) old('create_franchise_login')) }">
             @csrf
             <div class="fm-row">
                 <div style="flex:2"><label class="fm-label">Name</label><input class="fm-input" name="name" required value="{{ old('name') }}"></div>
@@ -36,6 +36,14 @@
                 <div style="flex:1"><label class="fm-label">Email</label><input class="fm-input" type="email" name="email" value="{{ old('email') }}"></div>
             </div>
             <div><label class="fm-label">Address / village</label><input class="fm-input" name="address" value="{{ old('address') }}"></div>
+            <label class="fm-check"><input type="checkbox" name="create_franchise_login" value="1" x-model="createLogin"> Create a franchise login</label>
+            <div class="fm-stack" x-show="createLogin" x-cloak>
+                <p class="fm-muted">This grants the Franchise Partner role for the serving outlet. A unique email address is required.</p>
+                <div class="fm-row">
+                    <label>Initial password<input class="fm-input" type="password" name="password" minlength="10" autocomplete="new-password" :disabled="!createLogin" :required="createLogin"></label>
+                    <label>Confirm password<input class="fm-input" type="password" name="password_confirmation" minlength="10" autocomplete="new-password" :disabled="!createLogin" :required="createLogin"></label>
+                </div>
+            </div>
             <button class="fm-btn" type="submit"><i class="fas fa-user-plus"></i> Save customer</button>
         </form>
     </div>
@@ -65,7 +73,9 @@
             <td>{{ $c->district?->name ?? '—' }}<div class="fm-muted">{{ $c->district?->region?->name }}</div></td>
             <td>{{ $c->franchise?->name }}</td>
             <td>{{ $c->phone }}</td>
-            <td>{!! $c->is_active ? '<span class="badge badge-success">Active</span>' : '<span class="badge badge-danger">Inactive</span>' !!}</td>
+            <td>{!! $c->is_active ? '<span class="badge badge-success">Active</span>' : '<span class="badge badge-danger">Inactive</span>' !!}
+                @if($c->portal_user_id)<div class="fm-muted">Franchise login</div>@endif
+            </td>
             <td style="text-align:right">
                 <div class="fm-row fm-actions" style="justify-content:flex-end">
                     <details>

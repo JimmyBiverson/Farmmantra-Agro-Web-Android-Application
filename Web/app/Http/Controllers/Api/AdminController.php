@@ -203,6 +203,8 @@ class AdminController extends Controller
             'sku' => 'required|string|unique:products,sku',
             'category_id' => 'required|exists:categories,id',
             'unit_of_measure' => 'nullable|string|max:50',
+            'trade_name' => 'nullable|string|max:255',
+            'pack_size' => 'nullable|string|max:50',
             'packaging_details' => 'nullable|string',
             'standard_price' => 'required|numeric|min:0',
             'description' => 'nullable|string',
@@ -218,7 +220,7 @@ class AdminController extends Controller
 
         $data = $request->only([
             'name', 'sku', 'category_id', 'unit_of_measure',
-            'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient', 'selling_price', 'farmer_price', 'packaging_details', 'standard_price', 'description',
+            'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient', 'selling_price', 'farmer_price', 'trade_name', 'pack_size', 'packaging_details', 'standard_price', 'description',
         ]);
 
         $data = array_merge($data, $this->applyTaxFields($request, $request->input('standard_price')));
@@ -254,6 +256,8 @@ class AdminController extends Controller
             'sku' => 'sometimes|string|unique:products,sku,'.$product->id,
             'category_id' => 'sometimes|exists:categories,id',
             'unit_of_measure' => 'nullable|string|max:50',
+            'trade_name' => 'nullable|string|max:255',
+            'pack_size' => 'nullable|string|max:50',
             'packaging_details' => 'nullable|string',
             'standard_price' => 'sometimes|numeric|min:0',
             'description' => 'nullable|string',
@@ -270,7 +274,7 @@ class AdminController extends Controller
 
         $data = $request->only([
             'name', 'sku', 'category_id', 'unit_of_measure',
-            'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient', 'selling_price', 'farmer_price', 'packaging_details', 'standard_price', 'description', 'is_active',
+            'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient', 'selling_price', 'farmer_price', 'trade_name', 'pack_size', 'packaging_details', 'standard_price', 'description', 'is_active',
         ]);
 
         $data = array_merge($data, $this->applyTaxFields($request, $product->standard_price));

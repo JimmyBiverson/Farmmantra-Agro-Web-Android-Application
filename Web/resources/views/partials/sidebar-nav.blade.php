@@ -267,6 +267,9 @@
         @if($role === 'Franchise Partner')
         <li><div class="sidebar-section">My Franchise</div></li>
         <li>
+            <a href="{{ route('web.franchise.products') }}" class="sidebar-link {{ $current === 'web.franchise.products' ? 'active' : '' }}">
+                <i class="fas fa-boxes-stacked" aria-hidden="true"></i><span>Products</span>
+            </a>
             <a href="{{ route('web.franchise.orders') }}" class="sidebar-link {{ str_starts_with($current, 'web.franchise.order') ? 'active' : '' }}">
                 <i class="fas fa-clipboard-list w-5 text-center text-sm"></i> Orders
             </a>

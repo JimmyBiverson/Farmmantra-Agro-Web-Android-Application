@@ -8,13 +8,18 @@ use App\Models\District;
 use App\Models\Franchise;
 use App\Models\Order;
 use App\Models\Region;
+use App\Models\Role;
 use App\Models\Setting;
 use App\Models\SmsMessage;
+use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\NotificationService;
 use App\Services\SmsService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class AdminExtrasController extends Controller
 {
@@ -72,22 +77,57 @@ class AdminExtrasController extends Controller
 
     public function storeCustomer(Request $request)
     {
-        $request->validate($this->customerRules());
+        $createLogin = $request->boolean('create_franchise_login');
+        $rules = $this->customerRules() + ['create_franchise_login' => 'sometimes|boolean'];
+        if ($createLogin) {
+            $email = $request->input('email');
+            if (is_string($email)) {
+                $request->merge(['email' => Str::lower(trim($email))]);
+            }
+            $rules['email'] = ['required', 'email', 'max:255', Rule::unique('users', 'email')];
+            $rules['password'] = 'required|string|min:10|confirmed';
+        }
+        $data = $request->validate($rules);
         $franchiseId = $this->resolveFranchiseId($request);
         if (! $franchiseId) {
             return back()->withInput()->with('error', 'No franchise serves that district yet. Choose a franchise or assign the district to a franchise region first.');
         }
 
-        $customer = Customer::create($request->only('name', 'customer_type', 'district_id', 'phone', 'email', 'address') + [
-            'franchise_id' => $franchiseId,
-            'customer_code' => 'C-'.strtoupper(uniqid()),
-            'is_wholesale' => $request->customer_type === 'retailer',
-            'is_active' => true,
-            'created_by' => $request->user()->id,
-        ]);
-        ActivityLogger::log('customer.created', "Admin created customer {$customer->name}", $customer, $request->user()->id);
+        $customer = DB::transaction(function () use ($request, $franchiseId, $createLogin, $data) {
+            $customer = new Customer($request->only('name', 'customer_type', 'district_id', 'phone', 'email', 'address') + [
+                'franchise_id' => $franchiseId,
+                'customer_code' => 'C-'.strtoupper(uniqid()),
+                'is_wholesale' => $request->customer_type === 'retailer',
+                'is_active' => true,
+                'created_by' => $request->user()->id,
+            ]);
+            if ($createLogin) {
+                $franchise = Franchise::whereKey($franchiseId)->lockForUpdate()->first();
+                if (! $franchise?->is_active) {
+                    throw ValidationException::withMessages(['franchise_id' => 'Select an active franchise for the portal login.']);
+                }
+                $role = Role::firstOrCreate(['name' => 'Franchise Partner', 'guard_name' => 'web']);
+                $user = User::create([
+                    'name' => $customer->name,
+                    'email' => $data['email'],
+                    'phone' => $customer->phone,
+                    'password' => $data['password'],
+                    'role_id' => $role->id,
+                    'franchise_id' => $franchise->id,
+                    'is_active' => true,
+                ]);
+                $customer->portal_user_id = $user->id;
+                ActivityLogger::log('customer.portal_login_created', "Franchise login created for {$customer->name}", $user, $request->user()->id);
+            }
+            $customer->save();
+            ActivityLogger::log('customer.created', "Admin created customer {$customer->name}", $customer, $request->user()->id);
 
-        return back()->with('success', "Customer {$customer->name} created and assigned to ".$customer->franchise?->name.'.');
+            return $customer;
+        });
+
+        $message = "Customer {$customer->name} created and assigned to ".$customer->franchise?->name.'.';
+
+        return back()->with('success', $createLogin ? $message.' Franchise login created.' : $message);
     }
 
     public function updateCustomer(Request $request, Customer $customer)

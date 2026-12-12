@@ -29,12 +29,8 @@ class MasterDataController extends Controller
             $query->where('category_id', $request->category_id);
         }
 
-        if ($request->has('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('sku', 'like', "%{$search}%");
-            });
+        if ($request->filled('search')) {
+            $query->searchCatalogue($request->string('search')->trim()->toString());
         }
 
         $products = $query->orderBy('name')->paginate(50);
@@ -44,6 +40,7 @@ class MasterDataController extends Controller
 
     public function product(Product $product): JsonResponse
     {
+        abort_if($product->needs_pricing, 404);
         $product->load(['category', 'priceSlabs', 'warehouseInventory', 'images']);
 
         return response()->json(['data' => $product]);
@@ -51,6 +48,7 @@ class MasterDataController extends Controller
 
     public function priceSlabs(Product $product): JsonResponse
     {
+        abort_if($product->needs_pricing, 404);
         $slabs = $product->priceSlabs()
             ->where('is_active', true)
             ->orderBy('min_quantity')

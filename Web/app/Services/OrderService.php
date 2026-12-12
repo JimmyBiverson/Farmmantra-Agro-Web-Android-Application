@@ -70,6 +70,7 @@ class OrderService
 
                 $order->items()->create([
                     'product_id' => $product->id,
+                    'catalogue_snapshot' => $product->catalogueLabel(),
                     'quantity' => $quantity,
                     'unit_price' => $finalUnitPrice,
                     'base_unit_price' => $baseUnitPrice,

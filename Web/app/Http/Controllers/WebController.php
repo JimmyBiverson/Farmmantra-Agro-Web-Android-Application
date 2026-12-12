@@ -49,6 +49,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 
 class WebController extends Controller
 {
@@ -934,7 +935,19 @@ class WebController extends Controller
         $orders = Order::forFranchise(auth()->user()->franchise_id)->with('items.product')->withTracking()->latest()->paginate(20);
         $creditPosition = $franchise ? LedgerService::creditPosition($franchise) : null;
 
-        return view('franchise.orders', compact('orders', 'creditPosition'));
+        $products = Product::where('is_active', true)->orderBy('name')->get();
+
+        return view('franchise.orders', compact('orders', 'creditPosition', 'products'));
+    }
+
+    public function franchiseProducts(Request $request): View
+    {
+        $search = $request->string('q')->trim()->toString();
+        $products = Product::with(['images', 'category'])->where('is_active', true)
+            ->when($search !== '', fn ($query) => $query->searchCatalogue($search))
+            ->orderBy('name')->paginate(24)->withQueryString();
+
+        return view('franchise.products', compact('products', 'search'));
     }
 
     public function franchiseSales()
@@ -1036,6 +1049,8 @@ class WebController extends Controller
             'batch_number' => 'nullable|string|max:100', 'manufactured_at' => 'nullable|date', 'expires_at' => 'nullable|date|after_or_equal:manufactured_at', 'active_ingredient' => 'nullable|string|max:2000',
             'farmer_price' => 'nullable|numeric|min:0',
             'standard_price' => 'required|numeric|min:0',
+            'trade_name' => 'nullable|string|max:255',
+            'pack_size' => 'nullable|string|max:50',
             'packaging_details' => 'nullable|string|max:255',
             'description' => 'nullable|string',
             'tax_enabled' => 'nullable|boolean',
@@ -1046,7 +1061,7 @@ class WebController extends Controller
             'initial_stock' => 'nullable|numeric|min:0|max:0',
             'reorder_level' => 'nullable|numeric|decimal:0,2|min:0|max:999999999',
         ]);
-        $data = $request->only('name', 'sku', 'category_id', 'unit_of_measure', 'selling_price', 'standard_price', 'packaging_details', 'description', 'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient');
+        $data = $request->only('name', 'trade_name', 'pack_size', 'sku', 'category_id', 'unit_of_measure', 'selling_price', 'standard_price', 'packaging_details', 'description', 'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient');
         $data['farmer_price'] = $request->filled('farmer_price') ? $request->farmer_price : $request->selling_price;
 
         $taxEnabled = $request->boolean('tax_enabled');
@@ -1137,6 +1152,8 @@ class WebController extends Controller
             'batch_number' => 'nullable|string|max:100', 'manufactured_at' => 'nullable|date', 'expires_at' => 'nullable|date|after_or_equal:manufactured_at', 'active_ingredient' => 'nullable|string|max:2000',
             'farmer_price' => 'nullable|numeric|min:0',
             'standard_price' => 'required|numeric|min:0',
+            'trade_name' => 'nullable|string|max:255',
+            'pack_size' => 'nullable|string|max:50',
             'packaging_details' => 'nullable|string|max:255',
             'description' => 'nullable|string',
             'tax_enabled' => 'nullable|boolean',
@@ -1151,7 +1168,7 @@ class WebController extends Controller
             'reorder_level' => 'nullable|numeric|decimal:0,2|min:0|max:999999999',
         ]);
         $product = Product::findOrFail($request->id);
-        $data = $request->only('name', 'sku', 'category_id', 'unit_of_measure', 'selling_price', 'standard_price', 'packaging_details', 'description', 'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient');
+        $data = $request->only('name', 'trade_name', 'pack_size', 'sku', 'category_id', 'unit_of_measure', 'selling_price', 'standard_price', 'packaging_details', 'description', 'batch_number', 'manufactured_at', 'expires_at', 'active_ingredient');
         $data['farmer_price'] = $request->filled('farmer_price') ? $request->farmer_price : $request->selling_price;
         $data['is_active'] = $request->has('is_active') ? (bool) $request->is_active : $product->is_active;
 
@@ -1181,7 +1198,7 @@ class WebController extends Controller
 
         $product->update($data);
         $catalogueChanged = $product->wasChanged('is_active') || ($product->is_active && $product->wasChanged([
-            'name', 'sku', 'category_id', 'unit_of_measure', 'packaging_details', 'selling_price', 'farmer_price', 'standard_price', 'final_price',
+            'name', 'trade_name', 'pack_size', 'sku', 'category_id', 'unit_of_measure', 'packaging_details', 'selling_price', 'farmer_price', 'standard_price', 'final_price',
         ]));
 
         if ($request->filled('delete_images')) {

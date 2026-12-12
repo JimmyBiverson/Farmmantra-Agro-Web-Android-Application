@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Operations;
 
+use App\Events\BusinessDataChanged;
 use App\Http\Controllers\Controller;
 use App\Models\GoodsReturn;
 use App\Models\Order;
@@ -9,6 +10,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\CreditNoteService;
 use App\Services\NotificationService;
+use App\Services\OrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +28,9 @@ class ReturnController extends Controller
             abort_unless($request->user()->isAdmin() || $request->user()->isSalesHead() || $request->user()->isWarehouse(), 403);
         }
 
-        return response()->json($query->latest()->paginate(20));
+        $filters = $request->validate(['status' => 'sometimes|in:sales_head,admin,warehouse,in_transit,received,declined']);
+
+        return response()->json($query->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))->latest()->paginate(20));
     }
 
     public function eligible(Request $request): JsonResponse
@@ -72,18 +76,58 @@ class ReturnController extends Controller
         $return = DB::transaction(function () use ($request, $return, $data) {
             $record = GoodsReturn::whereKey($return->id)->lockForUpdate()->firstOrFail();
             $actor = $request->user();
-            abort_unless(($record->status === 'sales_head' && $actor->isSalesHead()) || ($record->status === 'admin' && $actor->isAdmin()) || ($record->status === 'warehouse' && $actor->isWarehouse()), 403, 'Only the current reviewer can act.');
+            $approve = (bool) $data['approve'];
+            $canReview = match ($record->status) {
+                'sales_head' => $actor->isSalesHead(),
+                'admin' => $actor->isAdmin(),
+                'warehouse' => $actor->isWarehouse() && ! $approve,
+                'in_transit' => $actor->isWarehouse() && $approve,
+                default => false,
+            };
+            abort_unless($canReview, 403, 'This action is unavailable at the current return stage.');
             $history = $record->history ?? [];
-            $history[] = ['stage' => $record->status, 'user_id' => $actor->id, 'name' => $actor->name, 'approved' => $data['approve'], 'notes' => $data['notes'], 'at' => now()->toIso8601String()];
-            $next = $data['approve'] ? match ($record->status) {
-                'sales_head' => 'admin', 'admin' => 'warehouse', default => 'received'
+            $history[] = ['stage' => $record->status, 'user_id' => $actor->id, 'name' => $actor->name, 'approved' => $approve, 'notes' => $data['notes'], 'at' => now()->toIso8601String()];
+            $next = $approve ? match ($record->status) {
+                'sales_head' => 'admin',
+                'admin' => 'warehouse',
+                'in_transit' => 'received',
             } : 'declined';
             if ($next === 'received') {
-                $note = CreditNoteService::recordSalesReturn($record->franchise, $actor, $record->items, $record->reason, $record->order_id, collect($record->items)->pluck('unit_price', 'product_id')->all(), true);
+                $note = CreditNoteService::receiveSalesReturn($record, $actor);
                 $record->credit_note_id = $note->id;
+                BusinessDataChanged::publish('stock', $record->franchise_id);
+                BusinessDataChanged::publish('payments', $record->franchise_id);
             }
             $record->fill(['status' => $next, 'history' => $history])->save();
             ActivityLogger::log('return.reviewed', $record->number.' '.$next, $record, $actor->id, end($history));
+
+            return $record;
+        });
+        $this->notify($return);
+
+        return response()->json(['data' => $return]);
+    }
+
+    public function dispatch(Request $request, GoodsReturn $return): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless($actor->isFranchisePartner() && $actor->franchise?->is_active && $actor->franchise_id === $return->franchise_id, 403);
+
+        $return = DB::transaction(function () use ($return, $actor) {
+            $record = GoodsReturn::whereKey($return->id)->lockForUpdate()->firstOrFail();
+            if ($record->status !== 'warehouse') {
+                throw ValidationException::withMessages(['return' => 'A return can only be dispatched after Sales Head and Admin approval.']);
+            }
+            if (! $record->items) {
+                throw ValidationException::withMessages(['items' => 'Add at least one returned product.']);
+            }
+
+            CreditNoteService::dispatchSalesReturn($record, $actor);
+            $history = $record->history ?? [];
+            $history[] = ['stage' => 'dispatch', 'user_id' => $actor->id, 'name' => $actor->name, 'at' => now()->toIso8601String()];
+            $record->update(['status' => 'in_transit', 'history' => $history]);
+            ActivityLogger::log('return.dispatched', $record->number.' in transit', $record, $actor->id, end($history));
+            BusinessDataChanged::publish('stock', $record->franchise_id);
 
             return $record;
         });
@@ -103,7 +147,17 @@ class ReturnController extends Controller
 
     private function notify(GoodsReturn $return): void
     {
-        $ids = User::orderWatchers()->pluck('id')->push($return->user_id)->unique()->all();
-        NotificationService::send($ids, 'Goods return '.$return->number, 'Current stage: '.$return->status, 'order', GoodsReturn::class, $return->id, 'operations/returns');
+        $ids = User::orderWatchers()->whereHas('role', fn ($query) => $query->whereIn('name', ['Sales Head', 'System Administrator', 'Warehouse']))
+            ->pluck('id')->merge(OrderService::franchiseUserIds($return->franchise_id))->unique()->all();
+        $message = match ($return->status) {
+            'sales_head' => 'Submitted for Sales Head review.',
+            'admin' => 'Approved by Sales Head and awaiting Admin review.',
+            'warehouse' => 'Approved. The franchise can now dispatch the goods.',
+            'in_transit' => 'Dispatched and in transit to Central Warehouse.',
+            'received' => 'Received and confirmed by Central Warehouse. Stock and account credit have been posted.',
+            'declined' => 'Declined. Open the return for the review notes.',
+        };
+        NotificationService::send($ids, 'Goods return '.$return->number, $message, 'order', GoodsReturn::class, $return->id, 'operations/returns');
+        BusinessDataChanged::publish('orders', $return->franchise_id);
     }
 }

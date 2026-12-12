@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Franchise;
 use App\Models\FranchiseInventory;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\NotificationService;
+use App\Services\OrderService;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -93,22 +95,31 @@ class StockCheckController extends Controller
             }
             $lines[] = [...$line, 'system' => $expected, 'difference' => $difference];
         }
-        DB::transaction(function () use ($request, $snapshot, $lines, $counted) {
+        $outlet = DB::transaction(function () use ($request, $snapshot, $lines, $counted) {
             $outlet = Franchise::whereKey($snapshot['franchise'])->lockForUpdate()->firstOrFail();
+            abort_unless($outlet->is_active, 404);
             if (DB::table('stock_checks')->where('submission_id', $snapshot['id'])->exists()) {
-                return;
+                return null;
             }
             $proof = $request->file('photo')?->storeAs('stock-checks', $snapshot['id'].'.jpg', 'local');
             DB::table('stock_checks')->insert(['submission_id' => $snapshot['id'], 'franchise_id' => $snapshot['franchise'], 'user_id' => $request->user()->id, 'counted_at' => $counted, 'lines' => json_encode($lines), 'photo' => $proof, 'photo_location' => $proof ? json_encode($request->only('latitude', 'longitude', 'captured_at')) : null, 'created_at' => now(), 'updated_at' => now()]);
-            NotificationService::sendToAdministrators(
-                $request->user(),
-                'Stock check submitted',
-                $request->user()->name.' submitted a stock count for '.$outlet->name.'.',
+
+            return $outlet;
+        });
+
+        if ($outlet !== null) {
+            $ids = User::whereHas('role', fn ($query) => $query->whereIn('name', ['Sales Head', 'System Administrator']))
+                ->whereKeyNot($request->user()->id)->pluck('id')->merge(OrderService::franchiseUserIds($outlet->id))->all();
+            $variances = collect($lines)->filter(fn ($line) => $line['difference'] != 0)->count();
+            NotificationService::send(
+                $ids,
+                'Stock check confirmed',
+                $request->user()->name.' confirmed a physical stock count for '.$outlet->name.'. '.($variances ? "{$variances} SKU counts differed from the system record." : 'All SKU counts matched the system record.'),
                 'inventory',
                 Franchise::class,
                 $outlet->id,
             );
-        });
+        }
 
         return response()->json(['saved' => true]);
     }
