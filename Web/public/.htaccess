@@ -8,6 +8,8 @@
     # The versioned mobile API returns JSON and cannot display LiteSpeed CAPTCHA.
     <IfModule LiteSpeed>
         RewriteRule ^api/v1(?:/|$) - [E=verifycaptcha:off]
+        # Let the web login form and its throttled submission reach Laravel.
+        RewriteRule ^login/?$ - [E=verifycaptcha:off]
     </IfModule>
 
     # Handle Authorization Header
