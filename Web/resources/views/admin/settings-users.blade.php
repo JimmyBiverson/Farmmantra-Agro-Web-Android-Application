@@ -109,6 +109,7 @@
 @endsection
 
 @push('scripts')
+@include('admin.partials.password-confirmation')
 <script>
 function togglePasswordVisibility(inputId) {
     const button = document.querySelector(`[data-toggle-password="${inputId}"]`);
@@ -127,27 +128,6 @@ function togglePasswordVisibility(inputId) {
     }
 }
 
-function validateAdminResetPassword(form) {
-    const password = form.querySelector('[name="new_password"]');
-    const confirmation = form.querySelector('[name="new_password_confirmation"]');
-    const errorNode = form.querySelector('.password-match-error');
-
-    if (!password || !confirmation) {
-        return true;
-    }
-
-    if (password.value !== confirmation.value) {
-        confirmation.setCustomValidity('Passwords do not match.');
-        if (errorNode) errorNode.classList.remove('hidden');
-        form.reportValidity();
-        return false;
-    }
-
-    confirmation.setCustomValidity('');
-    if (errorNode) errorNode.classList.add('hidden');
-    return true;
-}
-
 function resetPassword(userId, userName) {
     const modal = document.createElement('div');
     modal.className = 'modal-overlay';
@@ -157,13 +137,13 @@ function resetPassword(userId, userName) {
             <div style="padding:24px;">
                 <h3 style="font-size:16px; font-weight:700; margin-bottom:4px; color:var(--text-primary)">Reset Password</h3>
                 <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">Set a new password for <strong>${userName}</strong></p>
-                <form method="POST" action="{{ route('web.admin.users.resetPassword') }}" onsubmit="return validateAdminResetPassword(this)">
+                <form method="POST" action="{{ route('web.admin.users.resetPassword') }}" data-password-match="new_password">
                     @csrf
                     <input type="hidden" name="user_id" value="${userId}">
                     <div style="margin-bottom:16px;">
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">New Password</label>
                            <div style="position:relative; width:100%;">
-                            <input type="password" id="admin-reset-password" name="new_password" required minlength="8"
+                            <input type="password" id="admin-reset-password" name="new_password" autocomplete="new-password" required minlength="8"
                                 class="w-full rounded-xl border px-3 py-2.5 text-sm" placeholder="Min 8 characters"
                                 style="background:var(--bg-input); border-color:var(--border-color); color:var(--text-primary); padding-right:2.75rem;">
                             <button type="button" data-toggle-password="admin-reset-password" aria-label="Show or hide password" style="position:absolute; top:50%; right:0.75rem; transform:translateY(-50%); z-index:2; color:var(--text-muted); background:transparent; border:0; padding:0.25rem; cursor:pointer;">
@@ -174,13 +154,13 @@ function resetPassword(userId, userName) {
                     <div style="margin-bottom:16px;">
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Confirm New Password</label>
                            <div style="position:relative; width:100%;">
-                            <input type="password" id="admin-reset-password-confirmation" name="new_password_confirmation" required placeholder="Re-enter password"
+                            <input type="password" id="admin-reset-password-confirmation" name="new_password_confirmation" autocomplete="new-password" required placeholder="Re-enter password"
                                 class="w-full rounded-xl border px-3 py-2.5 text-sm" style="background:var(--bg-input); border-color:var(--border-color); color:var(--text-primary); padding-right:2.75rem;">
                             <button type="button" data-toggle-password="admin-reset-password-confirmation" aria-label="Show or hide password confirmation" style="position:absolute; top:50%; right:0.75rem; transform:translateY(-50%); z-index:2; color:var(--text-muted); background:transparent; border:0; padding:0.25rem; cursor:pointer;">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
-                        <p class="password-match-error hidden text-xs mt-1 text-red-500">Passwords do not match. Please re-enter to confirm.</p>
+                        <p class="password-match-error hidden text-xs mt-1 text-red-500" role="alert">Passwords do not match. Please re-enter to confirm.</p>
                     </div>
                     <div class="flex gap-3 justify-end">
                         <button type="button" onclick="this.closest('.modal-overlay').remove()"

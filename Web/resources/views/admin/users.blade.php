@@ -4,6 +4,15 @@
 
 @section('content')
 <div x-data="{ open: false, editing: false, editUser: {} }">
+    @if($errors->any())
+        <div role="alert" class="mb-4 rounded-xl border px-4 py-3 text-sm" style="background:var(--bg-card); border-color:var(--border-color); color:var(--danger)">
+            <ul class="list-disc pl-5">
+                @foreach($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
     <div class="card-full">
         <div class="card-header">
             <h3 class="text-sm font-semibold" style="color:var(--text-primary)">Users ({{ $users->total() }})</h3>
@@ -76,7 +85,7 @@
                 </div>
                 <button @click="open = false" class="btn-delete" style="color:var(--text-muted);width:2rem;height:2rem"><i class="fas fa-times"></i></button>
             </div>
-            <form action="{{ route('web.admin.users.store') }}" method="POST" class="space-y-4" onsubmit="return validatePasswordMatch(this)">
+            <form action="{{ route('web.admin.users.store') }}" method="POST" class="space-y-4" data-password-match="password" x-effect="if (!open) clearPasswordMatch($el)">
                 @csrf
                 <div>
                     <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Full Name *</label>
@@ -90,7 +99,7 @@
                     <div>
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Password *</label>
                         <div style="position:relative; width:100%;">
-                            <input type="password" id="admin-create-password" name="password" required minlength="6" placeholder="Min 6 characters" style="width:100%; padding-right:2.75rem;">
+                            <input type="password" id="admin-create-password" name="password" autocomplete="new-password" required minlength="6" placeholder="Min 6 characters" style="width:100%; padding-right:2.75rem;">
                             <button type="button" data-toggle-password="admin-create-password" aria-label="Show or hide password" style="position:absolute; top:50%; right:0.75rem; transform:translateY(-50%); z-index:2; color:var(--text-muted); background:transparent; border:0; padding:0.25rem; cursor:pointer;">
                                 <i class="fas fa-eye"></i>
                             </button>
@@ -99,12 +108,12 @@
                     <div>
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Confirm Password *</label>
                         <div style="position:relative; width:100%;">
-                            <input type="password" id="admin-create-password-confirmation" name="password_confirmation" required placeholder="Re-enter password" style="width:100%; padding-right:2.75rem;">
+                            <input type="password" id="admin-create-password-confirmation" name="password_confirmation" autocomplete="new-password" required placeholder="Re-enter password" style="width:100%; padding-right:2.75rem;">
                             <button type="button" data-toggle-password="admin-create-password-confirmation" aria-label="Show or hide password confirmation" style="position:absolute; top:50%; right:0.75rem; transform:translateY(-50%); z-index:2; color:var(--text-muted); background:transparent; border:0; padding:0.25rem; cursor:pointer;">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
-                        <p class="password-match-error hidden text-xs mt-1 text-red-500">Passwords do not match. Please re-enter to confirm.</p>
+                        <p class="password-match-error hidden text-xs mt-1 text-red-500" role="alert">Passwords do not match. Please re-enter to confirm.</p>
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-4">
@@ -152,7 +161,7 @@
                 </div>
                 <button @click="editing = false" class="btn-delete" style="color:var(--text-muted);width:2rem;height:2rem"><i class="fas fa-times"></i></button>
             </div>
-            <form action="{{ route('web.admin.users.update') }}" method="POST" class="space-y-4" onsubmit="return validatePasswordMatch(this)">
+            <form action="{{ route('web.admin.users.update') }}" method="POST" class="space-y-4" data-password-match="password" x-effect="if (!editing) clearPasswordMatch($el)">
                 @csrf
                 <input type="hidden" name="id" :value="editUser.id">
                 <div>
@@ -167,7 +176,7 @@
                     <div>
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">New Password</label>
                         <div style="position:relative; width:100%;">
-                            <input type="password" id="admin-edit-password" name="password" minlength="6" placeholder="Leave blank to keep" style="width:100%; padding-right:2.75rem;">
+                            <input type="password" id="admin-edit-password" name="password" autocomplete="new-password" minlength="6" placeholder="Leave blank to keep" style="width:100%; padding-right:2.75rem;">
                             <button type="button" data-toggle-password="admin-edit-password" aria-label="Show or hide password" style="position:absolute; top:50%; right:0.75rem; transform:translateY(-50%); z-index:2; color:var(--text-muted); background:transparent; border:0; padding:0.25rem; cursor:pointer;">
                                 <i class="fas fa-eye"></i>
                             </button>
@@ -176,12 +185,12 @@
                     <div>
                         <label class="block text-xs font-semibold mb-1.5" style="color:var(--text-secondary)">Confirm Password</label>
                         <div style="position:relative; width:100%;">
-                            <input type="password" id="admin-edit-password-confirmation" name="password_confirmation" placeholder="Re-enter password" style="width:100%; padding-right:2.75rem;">
+                            <input type="password" id="admin-edit-password-confirmation" name="password_confirmation" autocomplete="new-password" placeholder="Re-enter password" style="width:100%; padding-right:2.75rem;">
                             <button type="button" data-toggle-password="admin-edit-password-confirmation" aria-label="Show or hide password confirmation" style="position:absolute; top:50%; right:0.75rem; transform:translateY(-50%); z-index:2; color:var(--text-muted); background:transparent; border:0; padding:0.25rem; cursor:pointer;">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
-                        <p class="password-match-error hidden text-xs mt-1 text-red-500">Passwords do not match. Please re-enter to confirm.</p>
+                        <p class="password-match-error hidden text-xs mt-1 text-red-500" role="alert">Passwords do not match. Please re-enter to confirm.</p>
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-4">
@@ -220,6 +229,7 @@
 @endsection
 
 @push('scripts')
+@include('admin.partials.password-confirmation')
 <script>
     function togglePasswordVisibility(inputId) {
         const button = document.querySelector(`[data-toggle-password="${inputId}"]`);
@@ -236,36 +246,6 @@
                 icon.classList.toggle('fa-eye-slash', isPassword);
             }
         }
-    }
-
-    function validatePasswordMatch(form) {
-        const passwordFields = [
-            { field: form.querySelector('[name="password"]'), confirmField: form.querySelector('[name="password_confirmation"]') },
-        ].filter(item => item.field && item.confirmField);
-
-        let isValid = true;
-
-        passwordFields.forEach(({ field, confirmField }) => {
-            const hasPassword = field.value.trim() !== '';
-            const confirmValue = confirmField.value;
-            const errorNode = confirmField.closest('div')?.querySelector('.password-match-error');
-
-            if (hasPassword && confirmValue !== field.value) {
-                isValid = false;
-                confirmField.setCustomValidity('Passwords do not match.');
-                if (errorNode) errorNode.classList.remove('hidden');
-            } else {
-                confirmField.setCustomValidity('');
-                if (errorNode) errorNode.classList.add('hidden');
-            }
-        });
-
-        if (!isValid) {
-            form.reportValidity();
-            return false;
-        }
-
-        return true;
     }
 
     document.addEventListener('click', function (event) {
