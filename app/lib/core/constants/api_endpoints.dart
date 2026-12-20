@@ -7,9 +7,7 @@ class ApiEndpoints {
   // Android emulator: http://10.0.2.2:8000/api/v1
   // Physical device:  http://<your-pc-ip>:8000/api/v1
   //
-  // To switch: change the value below, or use --dart-define=API_BASE_URL=...
-  // from the command line when building.
-  static const String _hostedApi = 'https://app.farmmantra.ug/api/v1';
+  static const String _hostedApi = 'https://jimmy-1.duckdns.org/api/v1';
   static const String _configuredBase = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: _hostedApi,
@@ -22,13 +20,19 @@ class ApiEndpoints {
 
     final uri = Uri.tryParse(base);
     if (uri != null &&
-        uri.host == 'app.farmmantra.ug' &&
-        uri.scheme == 'https' &&
-        const ['', '/dashboard', '/dashboard/'].contains(uri.path)) {
-      return _hostedApi;
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' || uri.scheme == 'http')) {
+      final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+      final apiPath = switch (path) {
+        '' || '/dashboard' || '/login' || '/api' => '/api/v1',
+        _ => path,
+      };
+      return '${uri.origin}$apiPath';
     }
     return base;
   }
+
+  static Uri websiteUri(String path) => Uri.parse(baseUrl).resolve(path);
 
   // Auth
   static const String login = '/login';

@@ -16,20 +16,31 @@ String resolveImageUrl(dynamic raw) {
   // If it's a full http(s) URL
   if (value.startsWith('http://') || value.startsWith('https://')) {
     final valUri = Uri.tryParse(value);
-    if (baseUri != null && valUri != null && baseUri.hasAuthority) {
-      final isLocalOrDev =
+    if (baseUri != null &&
+        valUri != null &&
+        baseUri.hasAuthority &&
+        (baseUri.scheme == 'http' || baseUri.scheme == 'https')) {
+      final isFarmmantraMedia =
+          const {
+            'farmmantra.duckdns.org',
+            'app.farmmantra.ug',
+          }.contains(valUri.host) &&
+          const [
+            '/storage/',
+            '/site-asset/',
+            '/product-asset/',
+            '/images/',
+          ].any((prefix) => valUri.path.startsWith(prefix));
+      final useApiOrigin =
           valUri.host == 'localhost' ||
           valUri.host == '127.0.0.1' ||
           valUri.host.endsWith('.test') ||
           valUri.host.endsWith('.local') ||
-          valUri.host == baseUri.host;
+          valUri.host == baseUri.host ||
+          isFarmmantraMedia;
 
-      if (isLocalOrDev) {
-        final newPortStr = baseUri.hasPort ? ':${baseUri.port}' : '';
-        final newOrigin = '${baseUri.scheme}://${baseUri.host}$newPortStr';
-        final valPortStr = valUri.hasPort ? ':${valUri.port}' : '';
-        final oldOrigin = '${valUri.scheme}://${valUri.host}$valPortStr';
-        return value.replaceFirst(oldOrigin, newOrigin);
+      if (useApiOrigin) {
+        return value.replaceFirst(RegExp(r'^https?://[^/?#]+'), baseUri.origin);
       }
     }
     return value;

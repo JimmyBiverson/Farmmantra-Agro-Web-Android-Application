@@ -3,10 +3,17 @@
 ## Android API and release build
 
 Plain `flutter run` and `flutter build apk` connect to
-`https://app.farmmantra.ug/api/v1`. Remove any old `API_BASE_URL` overrides in
+`https://jimmy-1.duckdns.org/api/v1`. Remove any old `API_BASE_URL` overrides in
 your terminal or IDE before building for the hosted server. For local testing,
 pass `--dart-define=API_BASE_URL=...` and restart or rebuild the app to apply
 the compiled endpoint.
+
+For the hosted PHP site, use the `Web/public` directory as the document root
+and set `APP_URL=https://jimmy-1.duckdns.org`, `SESSION_DOMAIN=null`, and
+`SESSION_SECURE_COOKIE=true` in the server's `.env`. Carry over the database,
+`APP_KEY`, and uploaded media when moving the existing installation. Clear
+Laravel's cached configuration after updating the environment. Check that
+`/up` returns HTTP 200 and `/api/v1/settings/public` returns JSON over HTTPS.
 
 ## Branding and product-photo update — 12 November 2026
 
@@ -237,6 +244,6 @@ Admin can configure targets, field zones and draft knowledge through /workspace.
 
 Role-specific mobile entry/configuration files are in app/lib/screens/admin, sales_head, agronomist, warehouse, franchise and finance. Shared request, return, knowledge, target and field-report screens live in app/lib/features/operations; edit those for shared behavior.
 
-Use the current reachable LAN address to test against a local backend on a phone. Hosted release builds use `https://app.farmmantra.ug/api/v1` and write `app/build/app/outputs/flutter-apk/app-release.apk`.
+Use the current reachable LAN address to test against a local backend on a phone. Hosted release builds use `https://jimmy-1.duckdns.org/api/v1` and write `app/build/app/outputs/flutter-apk/app-release.apk`.
 
 On 11 November MySQL was stopped, so rerun migrations after starting it. Local database migration status and physical Android GPS/download acceptance must be checked before demonstrating live transactions.

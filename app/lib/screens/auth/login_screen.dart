@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/constants/api_endpoints.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/validators.dart';
 import '../../providers/auth_provider.dart';
@@ -36,22 +37,18 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _openWebSignIn() async {
+    final url = ApiEndpoints.websiteUri('/login');
     try {
-      if (await launchUrl(
-        Uri.parse('https://app.farmmantra.ug/login'),
-        mode: LaunchMode.externalApplication,
-      )) {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) {
         return;
       }
     } on PlatformException {
       // The displayed link is still available to open manually.
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Open app.farmmantra.ug/login in your browser.'),
-      ),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Open $url in your browser.')));
   }
 
   @override

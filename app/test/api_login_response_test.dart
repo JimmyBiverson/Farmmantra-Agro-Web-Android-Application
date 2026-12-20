@@ -11,19 +11,31 @@ import 'package:http/testing.dart';
 void main() {
   test('website and dashboard URLs use the hosted API base', () {
     for (final url in [
-      'https://app.farmmantra.ug',
-      'https://app.farmmantra.ug/dashboard/',
-      'https://app.farmmantra.ug/dashboard?from=home',
+      'https://jimmy-1.duckdns.org',
+      'https://jimmy-1.duckdns.org/dashboard/',
+      'https://jimmy-1.duckdns.org/dashboard?from=home',
+      'https://jimmy-1.duckdns.org/api/v1/',
     ]) {
       expect(
         ApiEndpoints.normalizeBaseUrl(url),
-        'https://app.farmmantra.ug/api/v1',
+        'https://jimmy-1.duckdns.org/api/v1',
       );
     }
     expect(
-      ApiEndpoints.normalizeBaseUrl('http://10.0.2.2:8000/api/v1/'),
+      ApiEndpoints.normalizeBaseUrl('http://10.0.2.2:8000'),
       'http://10.0.2.2:8000/api/v1',
     );
+  });
+
+  test('website sign-in follows the configured API host and port', () {
+    final base = Uri.parse(ApiEndpoints.baseUrl);
+    expect(
+      ApiEndpoints.websiteUri('/login').toString(),
+      '${base.origin}/login',
+    );
+    if (!const bool.hasEnvironment('API_BASE_URL')) {
+      expect(base.toString(), 'https://jimmy-1.duckdns.org/api/v1');
+    }
   });
 
   test(
@@ -87,7 +99,7 @@ void main() {
       for (final (failure, code) in [
         (TimeoutException('sign-in timed out'), 'REQUEST_TIMEOUT'),
         (
-          http.ClientException("Failed host lookup: 'app.farmmantra.ug'"),
+          http.ClientException("Failed host lookup: 'jimmy-1.duckdns.org'"),
           'HOST_LOOKUP_FAILED',
         ),
         (

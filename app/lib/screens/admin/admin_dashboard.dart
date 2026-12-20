@@ -30,8 +30,7 @@ class AdminDashboard extends StatelessWidget {
       summary?[field] == null ? '—' : Formatters.currency(summary?[field]);
 
   Future<void> _openAdmin(BuildContext context, String path) async {
-    final base = Uri.parse(ApiEndpoints.baseUrl);
-    final url = base.replace(path: path, query: null, fragment: null);
+    final url = ApiEndpoints.websiteUri(path);
     try {
       if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
     } catch (_) {

@@ -22,6 +22,20 @@ void main() {
       );
     });
 
+    test('uses the configured host for migrated Farmmantra uploads', () {
+      final origin = Uri.parse(ApiEndpoints.baseUrl).origin;
+      expect(
+        resolveImageUrl(
+          'https://farmmantra.duckdns.org/product-asset/products/a.png?v=3',
+        ),
+        '$origin/product-asset/products/a.png?v=3',
+      );
+      expect(
+        resolveImageUrl('https://app.farmmantra.ug/storage/avatars/a.png'),
+        '$origin/storage/avatars/a.png',
+      );
+    });
+
     test('preserves leading-slash paths', () {
       expect(
         resolveImageUrl('/storage/avatars/a.png'),

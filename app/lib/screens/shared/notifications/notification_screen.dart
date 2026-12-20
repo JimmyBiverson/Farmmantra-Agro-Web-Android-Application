@@ -249,7 +249,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         router.push('/franchise/payment');
       } else if (role == UserRole.systemAdministrator) {
         launchUrl(
-          Uri.parse(ApiEndpoints.baseUrl).replace(path: '/admin/payments'),
+          ApiEndpoints.websiteUri('/admin/payments'),
           mode: LaunchMode.externalApplication,
         );
       }
