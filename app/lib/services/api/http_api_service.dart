@@ -330,24 +330,41 @@ class HttpApiService implements ApiService {
   bool _hasUserIdentifier(Object? id) =>
       id is int && id > 0 || id is String && id.trim().isNotEmpty;
 
-  @override
-  Future<Map<String, dynamic>> login(String email, String password) async {
-    final request =
-        http.Request(
-            'POST',
-            Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.login}'),
-          )
-          ..followRedirects = false
-          ..headers.addAll({
-            'Accept': 'application/json',
-            'Content-Type': 'application/json; charset=utf-8',
-          })
-          ..body = jsonEncode({'email': email, 'password': password});
-    final raw = await _authenticationRequest(
-      () => _client
+  Future<http.Response> _sendLoginRequest(String email, String password) async {
+    Future<http.Response> send() {
+      final request =
+          http.Request(
+              'POST',
+              Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.login}'),
+            )
+            ..followRedirects = false
+            ..headers.addAll({
+              'Accept': 'application/json',
+              'Content-Type': 'application/json; charset=utf-8',
+            })
+            ..body = jsonEncode({'email': email, 'password': password});
+      return _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 20)),
+          .timeout(const Duration(seconds: 20));
+    }
+
+    try {
+      return await send();
+    } on TimeoutException {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return send();
+    } on http.ClientException catch (error) {
+      if (error.message.toLowerCase().contains('certificate')) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return send();
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    final raw = await _authenticationRequest(
+      () => _sendLoginRequest(email, password),
     );
     final response = _handleResponse(raw, signingIn: true);
     final token = response['token'];

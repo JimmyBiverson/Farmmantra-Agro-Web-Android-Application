@@ -160,8 +160,8 @@ Fresh audit results: full Laravel suite passed 65 tests / 826 assertions; Pint p
 - Web Admin: Settings > Site Settings > Branding now accepts a square PNG app icon (minimum 512 px, maximum 2 MB), alongside site logo and favicon uploads. Mobile Admin: Workspace > Brand identity exposes the same uploads.
 - Both upload paths use canonical site settings and clear the web settings cache. Public settings supply the same logo, favicon and app icon URLs. Flutter uses saved branding on login, splash and profile, refreshes on resume and every minute while active, and keeps a bundled fallback.
 - Android launcher artwork is compiled into the APK; changing an Admin upload cannot replace the launcher resource of an already installed app. To consume the latest Admin artwork, run from the repository root:
-  `powershell -ExecutionPolicy Bypass -File app/tool/branding.ps1 -ApiBase https://farmmantra.duckdns.org/api/v1`
+  `powershell -ExecutionPolicy Bypass -File app/tool/branding.ps1 -ApiBase https://app.farmmantra.ug/api/v1`
   Then from app run:
-  `flutter build apk --debug --target-platform android-arm64 --dart-define=API_BASE_URL=https://farmmantra.duckdns.org/api/v1`
+  `flutter build apk --debug --target-platform android-arm64 --dart-define=API_BASE_URL=https://app.farmmantra.ug/api/v1`
   Install the rebuilt APK. Production distribution still requires release signing. Omit ApiBase to regenerate the bundled original artwork, or supply SourcePng for a local approved square PNG.
 - Validation: 7 branding-related Laravel tests passed (65 assertions); Flutter analysis clean; all 223 Flutter tests passed, including branding refresh/offline/narrow-layout checks. No external dependencies added.

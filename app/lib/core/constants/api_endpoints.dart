@@ -7,7 +7,7 @@ class ApiEndpoints {
   // Android emulator: http://10.0.2.2:8000/api/v1
   // Physical device:  http://<your-pc-ip>:8000/api/v1
   //
-  static const String _hostedApi = 'https://farmmantra.duckdns.org/api/v1';
+  static const String _hostedApi = 'https://app.farmmantra.ug/api/v1';
   static const String _configuredBase = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: _hostedApi,

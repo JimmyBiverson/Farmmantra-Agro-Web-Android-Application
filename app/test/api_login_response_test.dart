@@ -11,14 +11,14 @@ import 'package:http/testing.dart';
 void main() {
   test('website and dashboard URLs use the hosted API base', () {
     for (final url in [
-      'https://farmmantra.duckdns.org',
-      'https://farmmantra.duckdns.org/dashboard/',
-      'https://farmmantra.duckdns.org/dashboard?from=home',
-      'https://farmmantra.duckdns.org/api/v1/',
+      'https://app.farmmantra.ug',
+      'https://app.farmmantra.ug/dashboard/',
+      'https://app.farmmantra.ug/dashboard?from=home',
+      'https://app.farmmantra.ug/api/v1/',
     ]) {
       expect(
         ApiEndpoints.normalizeBaseUrl(url),
-        'https://farmmantra.duckdns.org/api/v1',
+        'https://app.farmmantra.ug/api/v1',
       );
     }
     expect(
@@ -34,7 +34,7 @@ void main() {
       '${base.origin}/login',
     );
     if (!const bool.hasEnvironment('API_BASE_URL')) {
-      expect(base.toString(), 'https://farmmantra.duckdns.org/api/v1');
+      expect(base.toString(), 'https://app.farmmantra.ug/api/v1');
     }
   });
 
@@ -60,6 +60,30 @@ void main() {
       expect(result['user']['name'], 'Aïcha');
     },
   );
+
+  test('login retries once after a connection handoff failure', () async {
+    var attempts = 0;
+    final api = HttpApiService(
+      client: MockClient((request) async {
+        attempts++;
+        if (attempts == 1) throw http.ClientException('Connection reset');
+        expect(request.method, 'POST');
+        expect(request.url.toString(), '${ApiEndpoints.baseUrl}/login');
+        return http.Response(
+          jsonEncode({
+            'token': 'test-token',
+            'user': {'id': 1, 'name': 'Test'},
+          }),
+          200,
+        );
+      }),
+    );
+
+    final result = await api.login('test@example.invalid', 'test-only');
+
+    expect(attempts, 2);
+    expect(result['token'], 'test-token');
+  });
 
   test(
     'login retains redirect and hosting status on an HTML response',
@@ -99,7 +123,7 @@ void main() {
       for (final (failure, code) in [
         (TimeoutException('sign-in timed out'), 'REQUEST_TIMEOUT'),
         (
-          http.ClientException("Failed host lookup: 'farmmantra.duckdns.org'"),
+          http.ClientException("Failed host lookup: 'app.farmmantra.ug'"),
           'HOST_LOOKUP_FAILED',
         ),
         (
