@@ -70,6 +70,7 @@ class HttpApiService implements ApiService {
   Future<Map<String, dynamic>> _get(
     String path, {
     Map<String, String>? queryParams,
+    bool followRedirects = true,
   }) async {
     final uri = Uri.parse(
       '${ApiEndpoints.baseUrl}$path',
@@ -77,8 +78,12 @@ class HttpApiService implements ApiService {
     final key = '${_token ?? ''}:$uri';
     final existing = _pendingGets[key];
     if (existing != null) return existing;
+    final httpRequest = http.Request('GET', uri)
+      ..followRedirects = followRedirects
+      ..headers.addAll(_headers);
     final request = _client
-        .get(uri, headers: _headers)
+        .send(httpRequest)
+        .then(http.Response.fromStream)
         .timeout(const Duration(seconds: 20))
         .then(_handleResponse);
     _pendingGets[key] = request;
@@ -174,6 +179,17 @@ class HttpApiService implements ApiService {
       final isWebPage =
           contentType?.contains('text/html') == true ||
           contentType?.contains('application/xhtml+xml') == true;
+      if (isWebPage) {
+        final page = utf8.decode(response.bodyBytes, allowMalformed: true);
+        if (page.contains('/.lsrecap/') ||
+            page.contains('Verifying that you are not a robot')) {
+          throw ServerException(
+            message: 'Farmmantra hosting is asking for browser verification.',
+            code: 'HOSTING_VERIFICATION_REQUIRED',
+            statusCode: status,
+          );
+        }
+      }
       throw ServerException(
         message: status == 403 && signingIn
             ? 'Farmmantra sign-in received an access block (HTTP 403).'
@@ -418,7 +434,9 @@ class HttpApiService implements ApiService {
 
   @override
   Future<User> getProfile() async {
-    final response = await _authenticationRequest(() => _get(ApiEndpoints.me));
+    final response = await _authenticationRequest(
+      () => _get(ApiEndpoints.me, followRedirects: false),
+    );
     final user = response['user'];
     if (user is! Map<String, dynamic> || !_hasUserIdentifier(user['id'])) {
       throw const ServerException(

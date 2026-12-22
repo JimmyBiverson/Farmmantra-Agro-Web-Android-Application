@@ -162,6 +162,51 @@ void main() {
   });
 
   test(
+    'a hosting verification page is distinct from invalid credentials',
+    () async {
+      final api = HttpApiService(
+        client: MockClient(
+          (_) async => http.Response(
+            '<html>Verifying that you are not a robot...</html>',
+            200,
+            headers: {'content-type': 'text/html'},
+          ),
+        ),
+      );
+      final blocked = isA<ServerException>().having(
+        (error) => error.code,
+        'code',
+        'HOSTING_VERIFICATION_REQUIRED',
+      );
+      await expectLater(
+        api.login('test@example.invalid', 'test-only'),
+        throwsA(blocked),
+      );
+      await expectLater(api.getProfile(), throwsA(blocked));
+    },
+  );
+
+  test('saved sessions do not follow a redirect to web sign-in', () async {
+    final api = HttpApiService(
+      client: MockClient((request) async {
+        expect(request.followRedirects, isFalse);
+        expect(request.headers['authorization'], 'Bearer saved-token');
+        return http.Response('', 302, headers: {'location': '/login'});
+      }),
+    )..setToken('saved-token');
+    await expectLater(
+      api.getProfile(),
+      throwsA(
+        isA<ServerException>().having(
+          (error) => error.code,
+          'code',
+          'UNEXPECTED_REDIRECT',
+        ),
+      ),
+    );
+  });
+
+  test(
     'only a readable API authorization response invalidates a session',
     () async {
       final api = HttpApiService(

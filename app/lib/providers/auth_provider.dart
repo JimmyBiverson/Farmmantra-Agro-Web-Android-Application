@@ -133,8 +133,9 @@ class AuthProvider extends ChangeNotifier {
       // Preserve the token for another server verification without using
       // cached account data to grant access.
       _canRetrySavedSession = true;
-      _error =
-          'Farmmantra could not verify your saved session. Try reconnecting.';
+      _error = error is ServerException || error is NetworkException
+          ? (error as AppException).message
+          : 'Farmmantra could not verify your saved session. Try reconnecting.';
       _recordAccessFailure(error, ApiEndpoints.me, startedAt);
     }
   }
