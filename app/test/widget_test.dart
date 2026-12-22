@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:farmmantra/app.dart';
+import 'package:farmmantra/core/exceptions/app_exception.dart';
 import 'package:farmmantra/providers/auth_provider.dart';
 import 'package:farmmantra/providers/product_provider.dart';
 import 'package:farmmantra/providers/order_provider.dart';
@@ -22,6 +23,18 @@ import 'package:farmmantra/widgets/common/loading_view.dart';
 import 'package:farmmantra/widgets/common/error_view.dart';
 import 'package:farmmantra/core/enums/app_enums.dart';
 import 'package:provider/provider.dart';
+
+class _RejectsCredentialsApi extends MockApiService {
+  String? submittedPassword;
+
+  @override
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    submittedPassword = password;
+    throw const AuthException(
+      message: 'The provided credentials are incorrect.',
+    );
+  }
+}
 
 void main() {
   late MockApiService apiService;
@@ -112,7 +125,11 @@ void main() {
       expect(find.text('Enter a valid email address'), findsOneWidget);
     });
 
-    testWidgets('Login form validates short password', (tester) async {
+    testWidgets('Login shows the server rejection for a short password', (
+      tester,
+    ) async {
+      final rejectingApi = _RejectsCredentialsApi();
+      apiService = rejectingApi;
       await tester.pumpWidget(buildTestApp(const FarmmantraApp()));
       await tester.pumpAndSettle(const Duration(seconds: 5));
 
@@ -120,10 +137,11 @@ void main() {
       await tester.enterText(find.byType(TextFormField).last, '123');
       await tester.ensureVisible(find.text('Sign In'));
       await tester.tap(find.text('Sign In'));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
+      expect(rejectingApi.submittedPassword, '123');
       expect(
-        find.text('Password must be at least 6 characters'),
+        find.text('The provided credentials are incorrect.'),
         findsOneWidget,
       );
     });
