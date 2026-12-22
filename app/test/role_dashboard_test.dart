@@ -9,6 +9,7 @@ import 'package:farmmantra/features/operations/presentation/field_reports_screen
 import 'package:farmmantra/features/operations/presentation/outlet_work.dart';
 import 'package:farmmantra/features/operations/presentation/requests_screen.dart';
 import 'package:farmmantra/features/operations/presentation/reviews_targets_screen.dart';
+import 'package:farmmantra/models/user.dart';
 import 'package:farmmantra/providers/auth_provider.dart';
 import 'package:farmmantra/providers/customer_provider.dart';
 import 'package:farmmantra/providers/inventory_provider.dart';
@@ -42,6 +43,16 @@ class _RoleApi extends MockApiService {
 
   final UserRole role;
   final String? outlet;
+  late String _email;
+
+  Map<String, dynamic> get _profile => {
+    'id': '1',
+    'name': 'Alex Kato',
+    'email': _email,
+    'role': role.name,
+    if (outlet != null) 'outlet_type': outlet,
+    if (outlet != null) 'franchise_name': 'Mukono Outlet',
+  };
 
   @override
   Future<Map<String, dynamic>> getStaffDashboardStats() async => {
@@ -55,17 +66,13 @@ class _RoleApi extends MockApiService {
   };
 
   @override
-  Future<Map<String, dynamic>> login(String email, String password) async => {
-    'token': 'dashboard-test-token',
-    'user': {
-      'id': '1',
-      'name': 'Alex Kato',
-      'email': email,
-      'role': role.name,
-      if (outlet != null) 'outlet_type': outlet,
-      if (outlet != null) 'franchise_name': 'Mukono Outlet',
-    },
-  };
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    _email = email;
+    return {'token': 'dashboard-test-token', 'user': _profile};
+  }
+
+  @override
+  Future<User> getProfile() async => User.fromJson(_profile);
 }
 
 const _summary = {
