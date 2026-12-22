@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -7,6 +9,14 @@ plugins {
 
 if (file("google-services.json").isFile) {
     apply(plugin = "com.google.gms.google-services")
+}
+
+val signingPropertiesFile = rootProject.file("key.properties").takeIf { it.isFile }
+    ?: System.getenv("LOCALAPPDATA")?.let { file("$it/Farmmantra/signing/key.properties") }
+val hasReleaseSigning = signingPropertiesFile?.isFile == true
+val releaseProperties = Properties()
+if (hasReleaseSigning) {
+    signingPropertiesFile!!.inputStream().use { releaseProperties.load(it) }
 }
 
 android {
@@ -35,12 +45,27 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = signingPropertiesFile!!.parentFile.resolve(releaseProperties.getProperty("storeFile"))
+                storePassword = releaseProperties.getProperty("storePassword")
+                keyAlias = releaseProperties.getProperty("keyAlias")
+                keyPassword = releaseProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(hasReleaseSigning) { "Configure the Farmmantra release signing key before building a release." }
     }
 }
 

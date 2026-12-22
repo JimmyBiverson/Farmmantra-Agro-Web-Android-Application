@@ -160,6 +160,24 @@ void main() {
       expect(provider.canRetrySavedSession, isFalse);
       expect(storage.getToken(), isNull);
     });
+
+    test('new sign-in verifies the role before opening a dashboard', () async {
+      final api = _SavedSessionApi()..failure = const NetworkException();
+      final provider = AuthProvider(apiService: api, storage: storage);
+
+      expect(
+        await provider.login('franchise@farmmantra.co.ug', 'password123'),
+        isFalse,
+      );
+      expect(provider.isAuthenticated, isFalse);
+      expect(provider.canRetrySavedSession, isTrue);
+      expect(storage.getToken(), isNotNull);
+
+      api.failure = null;
+      await provider.retrySavedSession();
+      expect(provider.user?.id, 'verified-user');
+      expect(provider.isAuthenticated, isTrue);
+    });
   });
 }
 

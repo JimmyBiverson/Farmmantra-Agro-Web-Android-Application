@@ -172,7 +172,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                   label: 'Password',
                                   hint: 'Enter your password',
                                   obscureText: _obscurePassword,
-                                  validator: Validators.password,
+                                  validator: (value) =>
+                                      value == null || value.isEmpty
+                                      ? 'Password is required'
+                                      : null,
                                   prefixIcon: Icons.lock_outline_rounded,
                                   suffixIcon: IconButton(
                                     tooltip: _obscurePassword

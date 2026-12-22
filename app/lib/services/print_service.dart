@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/constants/api_endpoints.dart';
 import '../core/theme/app_colors.dart';
 import 'api/api_service.dart';
 
@@ -18,8 +19,14 @@ class PrintService {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final url = await api.getPrintLink(type, id, query: query);
+      final uri = Uri.parse(url);
+      if (!ApiEndpoints.isSiteUri(uri)) {
+        throw const FormatException(
+          'Farmmantra returned an invalid print link.',
+        );
+      }
       final launched = await launchUrl(
-        Uri.parse(url),
+        uri,
         mode: LaunchMode.externalApplication,
       );
       if (!launched) {

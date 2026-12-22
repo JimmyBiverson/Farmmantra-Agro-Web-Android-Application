@@ -14,6 +14,7 @@ import '../../models/payment.dart';
 import '../../models/customer.dart';
 import '../../models/inventory.dart';
 import '../../models/notification.dart';
+import 'api_client.dart';
 import 'api_service.dart';
 
 class HttpApiService implements ApiService {
@@ -22,7 +23,7 @@ class HttpApiService implements ApiService {
   final http.Client _client;
   final Map<String, Future<Map<String, dynamic>>> _pendingGets = {};
 
-  HttpApiService({http.Client? client}) : _client = client ?? http.Client();
+  HttpApiService({http.Client? client}) : _client = client ?? createApiClient();
 
   static bool _isTruthy(dynamic value) {
     if (value is bool) return value;
@@ -310,6 +311,24 @@ class HttpApiService implements ApiService {
   // AUTH
   // ══════════════════════════════════════════════════════════════
 
+  /// Retry a transport failure once, never retry a rejected JSON response or
+  /// a TLS verification failure as if it were a temporary connection reset.
+  Future<T> _retryAuthTransport<T>(Future<T> Function() send) async {
+    try {
+      return await send();
+    } on TimeoutException {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return send();
+    } on http.ClientException catch (error) {
+      final message = error.message.toLowerCase();
+      if (message.contains('certificate') || message.contains('handshake')) {
+        rethrow;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return send();
+    }
+  }
+
   Future<T> _authenticationRequest<T>(Future<T> Function() send) async {
     try {
       return await send();
@@ -356,7 +375,7 @@ class HttpApiService implements ApiService {
             ..followRedirects = false
             ..headers.addAll({
               'Accept': 'application/json',
-              'Content-Type': 'application/json; charset=utf-8',
+              'Content-Type': 'application/json',
             })
             ..body = jsonEncode({'email': email, 'password': password});
       return _client
@@ -365,16 +384,7 @@ class HttpApiService implements ApiService {
           .timeout(const Duration(seconds: 20));
     }
 
-    try {
-      return await send();
-    } on TimeoutException {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      return send();
-    } on http.ClientException catch (error) {
-      if (error.message.toLowerCase().contains('certificate')) rethrow;
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      return send();
-    }
+    return _retryAuthTransport(send);
   }
 
   @override
@@ -435,7 +445,9 @@ class HttpApiService implements ApiService {
   @override
   Future<User> getProfile() async {
     final response = await _authenticationRequest(
-      () => _get(ApiEndpoints.me, followRedirects: false),
+      () => _retryAuthTransport(
+        () => _get(ApiEndpoints.me, followRedirects: false),
+      ),
     );
     final user = response['user'];
     if (user is! Map<String, dynamic> || !_hasUserIdentifier(user['id'])) {

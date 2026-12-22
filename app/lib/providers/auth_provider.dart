@@ -151,22 +151,16 @@ class AuthProvider extends ChangeNotifier {
     try {
       final response = await _apiService.login(email, password);
       final token = response['token'] as String;
-      final user = User.fromJson(response['user']);
       await _storage.saveToken(token);
       if (response['refresh_token'] != null) {
         await _storage.saveRefreshToken(response['refresh_token']);
       }
       await _storage.saveUser(response['user']);
-
-      _syncToken(token);
-      _user = user;
-      _canRetrySavedSession = false;
-      _syncRole(user.role);
-      _enterAuthenticatedSession(user);
+      await _restoreSavedSession();
 
       _isLoading = false;
       notifyListeners();
-      return true;
+      return isAuthenticated;
     } on AuthException catch (e) {
       _error = e.message;
       _isLoading = false;

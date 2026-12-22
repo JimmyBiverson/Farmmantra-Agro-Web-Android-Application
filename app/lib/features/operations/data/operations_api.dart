@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/exceptions/app_exception.dart';
+import '../../../services/api/api_client.dart';
 
 /// Authenticated operations contract. No demo data or silent zero fallbacks.
 class OperationsApi {
@@ -10,7 +11,7 @@ class OperationsApi {
   final http.Client _client;
   final bool _ownsClient;
   OperationsApi({required this.token, http.Client? client})
-    : _client = client ?? http.Client(),
+    : _client = client ?? createApiClient(),
       _ownsClient = client == null;
   Map<String, String> get headers => {
     'Accept': 'application/json',

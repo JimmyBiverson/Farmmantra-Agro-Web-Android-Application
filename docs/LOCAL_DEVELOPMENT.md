@@ -2,11 +2,9 @@
 
 ## Android API and release build
 
-Plain `flutter run` and `flutter build apk` connect to
-`https://app.farmmantra.ug/api/v1`. Remove any old `API_BASE_URL` overrides in
-your terminal or IDE before building for the hosted server. For local testing,
-pass `--dart-define=API_BASE_URL=...` and restart or rebuild the app to apply
-the compiled endpoint.
+Release and profile builds use `https://app.farmmantra.ug/api/v1`. For local
+testing, run a debug build with `--dart-define=API_BASE_URL=...` and restart or
+rebuild the app to apply the override.
 
 For the hosted PHP site, use the `Web/public` directory as the document root
 and set `APP_URL=https://app.farmmantra.ug`, `SESSION_DOMAIN=null`, and

@@ -27,6 +27,24 @@ void main() {
     );
   });
 
+  test('release builds cannot use a stale API override', () {
+    for (final override in [
+      '',
+      'http://192.168.1.20:8000',
+      'https://retired-host.example.invalid/api/v1',
+      'http://app.farmmantra.ug/api/v1',
+    ]) {
+      expect(
+        ApiEndpoints.resolveBaseUrl(override, release: true),
+        'https://app.farmmantra.ug/api/v1',
+      );
+    }
+    expect(
+      ApiEndpoints.resolveBaseUrl('http://10.0.2.2:8000', release: false),
+      'http://10.0.2.2:8000/api/v1',
+    );
+  });
+
   test('website sign-in follows the configured API host and port', () {
     final base = Uri.parse(ApiEndpoints.baseUrl);
     expect(
@@ -145,6 +163,26 @@ void main() {
     },
   );
 
+  test(
+    'saved session retries one transport failure without losing its token',
+    () async {
+      var attempts = 0;
+      final api = HttpApiService(
+        client: MockClient((request) async {
+          attempts++;
+          expect(request.headers['authorization'], 'Bearer saved-token');
+          expect(request.followRedirects, isFalse);
+          if (attempts == 1) throw http.ClientException('Connection reset');
+          return http.Response('{"user":{"id":1,"name":"Test"}}', 200);
+        }),
+      )..setToken('saved-token');
+
+      final user = await api.getProfile();
+      expect(user.id, '1');
+      expect(attempts, 2);
+    },
+  );
+
   test('a saved session needs an identifiable server account', () async {
     final api = HttpApiService(
       client: MockClient((_) async => http.Response('{"user":{}}', 200)),
@@ -209,10 +247,12 @@ void main() {
   test(
     'only a readable API authorization response invalidates a session',
     () async {
+      var attempts = 0;
       final api = HttpApiService(
-        client: MockClient(
-          (_) async => http.Response('{"message":"Unauthenticated."}', 401),
-        ),
+        client: MockClient((_) async {
+          attempts++;
+          return http.Response('{"message":"Unauthenticated."}', 401);
+        }),
       );
       await expectLater(
         api.getProfile(),
@@ -224,6 +264,7 @@ void main() {
           ),
         ),
       );
+      expect(attempts, 1);
     },
   );
 

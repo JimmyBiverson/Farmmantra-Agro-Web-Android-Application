@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import '../constants/api_endpoints.dart';
 
 /// Resolves a server-relative image path (e.g. `products/x.png`,
@@ -20,16 +22,21 @@ String resolveImageUrl(dynamic raw) {
         valUri != null &&
         baseUri.hasAuthority &&
         (baseUri.scheme == 'http' || baseUri.scheme == 'https')) {
+      // Rebase application-owned media routes without retaining a retired host.
+      // Generic external CDN image URLs are left unchanged.
       final isFarmmantraMedia =
-          const {
-            'farmmantra.duckdns.org',
-            'app.farmmantra.ug',
-          }.contains(valUri.host) &&
+          valUri.path.startsWith('/site-asset/') ||
+          valUri.path.startsWith('/product-asset/') ||
+          valUri.path.startsWith('/images/farmmantra-') ||
           const [
-            '/storage/',
-            '/site-asset/',
-            '/product-asset/',
-            '/images/',
+            '/storage/avatars/',
+            '/storage/products/',
+            '/storage/categories/',
+            '/storage/slides/',
+            '/storage/news/',
+            '/storage/knowledge/',
+            '/storage/site/',
+            '/storage/settings/',
           ].any((prefix) => valUri.path.startsWith(prefix));
       final useApiOrigin =
           valUri.host == 'localhost' ||
@@ -37,13 +44,14 @@ String resolveImageUrl(dynamic raw) {
           valUri.host.endsWith('.test') ||
           valUri.host.endsWith('.local') ||
           valUri.host == baseUri.host ||
+          valUri.host == 'app.farmmantra.ug' ||
           isFarmmantraMedia;
 
       if (useApiOrigin) {
         return value.replaceFirst(RegExp(r'^https?://[^/?#]+'), baseUri.origin);
       }
     }
-    return value;
+    return kDebugMode ? value : '';
   }
 
   // If it's a relative path

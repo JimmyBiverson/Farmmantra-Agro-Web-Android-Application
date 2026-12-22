@@ -10,6 +10,10 @@ void main() {
         'https://cdn.example.com/p.png',
       );
       expect(
+        resolveImageUrl('https://cdn.example.com/images/p.png'),
+        'https://cdn.example.com/images/p.png',
+      );
+      expect(
         resolveImageUrl('http://localhost/x.png'),
         '${Uri.parse(ApiEndpoints.baseUrl).origin}/x.png',
       );
@@ -26,9 +30,15 @@ void main() {
       final origin = Uri.parse(ApiEndpoints.baseUrl).origin;
       expect(
         resolveImageUrl(
-          'https://farmmantra.duckdns.org/product-asset/products/a.png?v=3',
+          'https://retired-host.example.invalid/product-asset/products/a.png?v=3',
         ),
         '$origin/product-asset/products/a.png?v=3',
+      );
+      expect(
+        resolveImageUrl(
+          'https://retired-host.example.invalid/images/farmmantra-icon.png',
+        ),
+        '$origin/images/farmmantra-icon.png',
       );
       expect(
         resolveImageUrl('https://app.farmmantra.ug/storage/avatars/a.png'),
