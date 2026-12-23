@@ -194,7 +194,9 @@ flutter test --reporter expanded
 flutter build apk --debug
 ```
 
-Debug APK output, when a build succeeds: `app/build/app/outputs/flutter-apk/app-debug.apk`. Do not distribute a release signed with debug keys. Production package identity, release signing, HTTPS and store configuration remain to be completed.
+Debug APK output: `app/build/app/outputs/flutter-apk/app-debug.apk`. For distribution, run `flutter build apk --release` from `app/` with the Farmmantra release key configured. Share `app/build/app/outputs/flutter-apk/app-release.apk`.
+
+Production APKs from 1.0.11 use `ug.farmmantra.app` and `https://app.farmmantra.ug/api/v1`. Keep the application ID and release signing key for future updates. The first installation under this ID can coexist with the legacy `com.example.farmmantra` app and starts with a fresh sign-in. Debug APKs use `ug.farmmantra.app.debug`.
 
 ## Manual acceptance scenario still required
 

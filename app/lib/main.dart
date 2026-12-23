@@ -29,27 +29,7 @@ void main() async {
   );
 
   final apiService = HttpApiService();
-  await apiService.initialize();
-
-  // Restore saved token if any
-  final savedToken = localStorage.getToken();
-  if (savedToken != null) {
-    apiService.setToken(savedToken);
-  }
-
-  if (!kIsWeb) {
-    try {
-      await Firebase.initializeApp();
-      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-    } catch (_) {
-      debugPrint('Firebase push is unavailable in this build.');
-    }
-  }
-  try {
-    await NotificationService().init(apiService: apiService);
-  } catch (error) {
-    debugPrint('Notifications unavailable: $error');
-  }
+  final notificationsReady = _initializeNotifications(apiService);
 
   runApp(
     MultiProvider(
@@ -57,8 +37,11 @@ void main() async {
         Provider<ApiService>.value(value: apiService),
         ChangeNotifierProvider<TapVibrationSettings>.value(value: tapVibration),
         ChangeNotifierProvider(
-          create: (_) =>
-              AuthProvider(apiService: apiService, storage: localStorage),
+          create: (_) => AuthProvider(
+            apiService: apiService,
+            storage: localStorage,
+            notificationsReady: notificationsReady,
+          ),
         ),
         ChangeNotifierProvider(
           create: (_) =>
@@ -89,4 +72,20 @@ void main() async {
       ),
     ),
   );
+}
+
+Future<void> _initializeNotifications(ApiService apiService) async {
+  if (!kIsWeb) {
+    try {
+      await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    } catch (_) {
+      debugPrint('Firebase push is unavailable in this build.');
+    }
+  }
+  try {
+    await NotificationService().init(apiService: apiService);
+  } catch (error) {
+    debugPrint('Notifications unavailable: $error');
+  }
 }

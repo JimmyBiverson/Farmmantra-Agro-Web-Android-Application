@@ -13,17 +13,21 @@ import '../services/notification_service.dart';
 class AuthProvider extends ChangeNotifier {
   final ApiService _apiService;
   final LocalStorageService _storage;
+  final Future<void>? _notificationsReady;
 
   AuthProvider({
     required ApiService apiService,
     required LocalStorageService storage,
+    Future<void>? notificationsReady,
   }) : _apiService = apiService,
-       _storage = storage;
+       _storage = storage,
+       _notificationsReady = notificationsReady,
+       _isInitialized = storage.getToken() == null;
 
   User? _user;
   String? _token;
   bool _isLoading = false;
-  bool _isInitialized = false;
+  bool _isInitialized;
   bool _introPending = false;
   bool _canRetrySavedSession = false;
   String? _error;
@@ -56,6 +60,8 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> _registerDevice(String userId) async {
     try {
+      await _notificationsReady;
+      if (!isAuthenticated || _user?.id != userId) return;
       await NotificationService().registerAuthenticatedDevice(userId);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (isAuthenticated && _user?.id == userId && !introPending) {
@@ -76,17 +82,10 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
-    final startup = Stopwatch()..start();
-    _isInitialized = false;
-    notifyListeners();
-
+    if (_isInitialized) return;
     try {
       await _restoreSavedSession();
     } finally {
-      final remaining = 850 - startup.elapsedMilliseconds;
-      if (remaining > 0) {
-        await Future<void>.delayed(Duration(milliseconds: remaining));
-      }
       _isInitialized = true;
       notifyListeners();
     }
@@ -151,12 +150,31 @@ class AuthProvider extends ChangeNotifier {
     try {
       final response = await _apiService.login(email, password);
       final token = response['token'] as String;
+      final userData = response['user'];
+      if (userData is! Map<String, dynamic>) {
+        throw const ServerException(
+          message: 'Farmmantra returned an incomplete account response.',
+          code: 'INCOMPLETE_LOGIN',
+        );
+      }
+      final user = User.fromJson(userData);
+      if (user.id.isEmpty) {
+        throw const ServerException(
+          message: 'Farmmantra returned an incomplete account response.',
+          code: 'INCOMPLETE_LOGIN',
+        );
+      }
+
       await _storage.saveToken(token);
       if (response['refresh_token'] != null) {
         await _storage.saveRefreshToken(response['refresh_token']);
       }
-      await _storage.saveUser(response['user']);
-      await _restoreSavedSession();
+      await _storage.saveUser(userData);
+      _syncToken(token);
+      _user = user;
+      _syncRole(user.role);
+      _canRetrySavedSession = false;
+      _enterAuthenticatedSession(user);
 
       _isLoading = false;
       notifyListeners();

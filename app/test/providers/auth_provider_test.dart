@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:farmmantra/providers/auth_provider.dart';
 import 'package:farmmantra/models/user.dart';
+import 'package:farmmantra/core/enums/user_role.dart';
 import 'package:farmmantra/core/exceptions/app_exception.dart';
 import 'package:farmmantra/services/api/mock_api_service.dart';
 import 'package:farmmantra/services/storage/local_storage_service.dart';
@@ -120,9 +121,9 @@ void main() {
       'connection interruptions retain a saved token for a verified retry',
       () async {
         final api = _SavedSessionApi()..failure = const NetworkException();
-        final provider = AuthProvider(apiService: api, storage: storage);
         await storage.saveToken('private-saved-token');
         await storage.saveUser({'id': 'cached-user'});
+        final provider = AuthProvider(apiService: api, storage: storage);
 
         await provider.initialize();
 
@@ -151,8 +152,8 @@ void main() {
     test('a confirmed unauthorized session clears its saved token', () async {
       final api = _SavedSessionApi()
         ..failure = const AuthException(statusCode: 401);
-      final provider = AuthProvider(apiService: api, storage: storage);
       await storage.saveToken('expired-saved-token');
+      final provider = AuthProvider(apiService: api, storage: storage);
 
       await provider.initialize();
 
@@ -161,23 +162,24 @@ void main() {
       expect(storage.getToken(), isNull);
     });
 
-    test('new sign-in verifies the role before opening a dashboard', () async {
-      final api = _SavedSessionApi()..failure = const NetworkException();
-      final provider = AuthProvider(apiService: api, storage: storage);
+    test(
+      'successful sign-in uses the authenticated account without a second profile request',
+      () async {
+        final api = _LoginResponseApi();
+        final provider = AuthProvider(apiService: api, storage: storage);
 
-      expect(
-        await provider.login('franchise@farmmantra.co.ug', 'password123'),
-        isFalse,
-      );
-      expect(provider.isAuthenticated, isFalse);
-      expect(provider.canRetrySavedSession, isTrue);
-      expect(storage.getToken(), isNotNull);
-
-      api.failure = null;
-      await provider.retrySavedSession();
-      expect(provider.user?.id, 'verified-user');
-      expect(provider.isAuthenticated, isTrue);
-    });
+        expect(
+          await provider.login('finance@example.invalid', 'valid-password'),
+          isTrue,
+        );
+        expect(provider.isAuthenticated, isTrue);
+        expect(provider.user?.id, 'authenticated-user');
+        expect(provider.userRole, UserRole.financeDepartment);
+        expect(provider.canRetrySavedSession, isFalse);
+        expect(api.profileRequests, 0);
+        expect(storage.getToken(), 'login-token');
+      },
+    );
   });
 }
 
@@ -203,5 +205,26 @@ class _SavedSessionApi extends MockApiService {
       'email': 'verified@example.invalid',
       'role': 'franchisePartner',
     });
+  }
+}
+
+class _LoginResponseApi extends MockApiService {
+  int profileRequests = 0;
+
+  @override
+  Future<Map<String, dynamic>> login(String email, String password) async => {
+    'token': 'login-token',
+    'user': {
+      'id': 'authenticated-user',
+      'name': 'Finance User',
+      'email': email,
+      'role': UserRole.financeDepartment.name,
+    },
+  };
+
+  @override
+  Future<User> getProfile() async {
+    profileRequests++;
+    throw const NetworkException();
   }
 }

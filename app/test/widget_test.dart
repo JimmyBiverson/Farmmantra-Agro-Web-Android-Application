@@ -81,14 +81,14 @@ void main() {
   }
 
   group('App Launch', () {
-    testWidgets('Splash navigates to login when not authenticated', (
+    testWidgets('Fresh launch opens sign-in on the first frame', (
       tester,
     ) async {
       await tester.pumpWidget(buildTestApp(const FarmmantraApp()));
-      await tester.pumpAndSettle(const Duration(seconds: 5));
 
       expect(find.text('Sign In'), findsOneWidget);
       expect(find.text('Sign in to your account'), findsOneWidget);
+      expect(find.text('Preparing your workspace'), findsNothing);
     });
   });
 
